@@ -83,9 +83,9 @@ if [[ "${SKIP_DISPLAY:-0}" != "1" ]]; then
 fi
 
 mkdir -p "$AGENT_WORKSPACE/project" 2>/dev/null || true
-if is_root; then
-  chown -R "${OH_USERNAME}:${OH_USERNAME}" "$AGENT_WORKSPACE" 2>/dev/null || true
-fi
+# Never chown AGENT_WORKSPACE: it is a host git checkout bind-mount.
+# Recursive chown to openhands (10001) breaks host `git` (dubious ownership).
+# Write access for uid 10001 comes from POSIX ACL (openhands-init / grant-workspace-acl.sh).
 
 # Git identity for local commits on the bind-mounted host checkout.
 # (No push from entrypoint. remote push stays a manual/host decision.)

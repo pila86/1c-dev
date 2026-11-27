@@ -28,6 +28,9 @@ services:
       OH_WORKSPACES_ROOT: ${OH_WORKSPACES_ROOT:-}
       OH_PROJECT_SLUGS: ${OH_PROJECT_SLUGS:-}
       OH_WORKSPACE_UID: ${OH_WORKSPACE_UID:-10001}
+      # Host developer uid/gid — restore checkout ownership before ACL (git safe.directory).
+      OH_HOST_UID: ${OH_HOST_UID:-}
+      OH_HOST_GID: ${OH_HOST_GID:-}
     volumes:
       - ${OPENHANDS_DATA_DIR:-/home/openhands/.openhands}:/data
       - toolchain_cache:/toolchain
@@ -44,8 +47,11 @@ services:
         echo "toolchain ok: $(ls -lad /toolchain)"
         echo "tools share ok: $(ls -lad /share)"
 
-        # ACL for conversation uid on host checkouts (owner stays the developer).
+        # Host checkouts: restore developer ownership (if configured), then ACL for
+        # conversation uid. Never leave trees owned by 10001/nobody — breaks host git.
         uid="$${OH_WORKSPACE_UID:-10001}"
+        host_uid="$${OH_HOST_UID:-}"
+        host_gid="$${OH_HOST_GID:-$${OH_HOST_UID:-}}"
         root="$${OH_WORKSPACES_ROOT:-}"
         if [ -z "$$root" ] || [ ! -d "$$root" ]; then
           echo "workspace ACL skip: OH_WORKSPACES_ROOT unset or missing ($$root)"
@@ -69,6 +75,10 @@ services:
             if [ ! -d "$$d" ]; then
               echo "workspace ACL skip missing: $$d"
               continue
+            fi
+            if [ -n "$$host_uid" ]; then
+              echo "workspace owner restore $${host_uid}:$${host_gid} on $$d"
+              chown -R "$${host_uid}:$${host_gid}" "$$d" || true
             fi
             echo "workspace ACL u:$${uid}:rwX on $$d"
             setfacl -R -m "u:$${uid}:rwX" "$$d" || true

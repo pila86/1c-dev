@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Allow conversation uid 10001 (openhands) to commit on host checkouts.
-# Uses POSIX ACL; does not chown the tree away from the developer.
+# Allow conversation uid 10001 (openhands) to write host checkouts via POSIX ACL.
+# Optionally restores OH_HOST_UID ownership first (fixes dubious ownership / nobody).
 #
-# Normally openhands-init applies the same ACL on every `compose up`.
-# Use this script to refresh ACL without restarting the stack (e.g. after a new clone).
+# Normally openhands-init does the same on every `compose up`.
+# Use this script to refresh without restarting the stack (e.g. after a new clone).
 #
 # Usage:
 #   ./grant-workspace-acl.sh                  # OH_PROJECT_SLUGS or all under OH_WORKSPACES_ROOT
@@ -19,6 +19,8 @@ if [[ -f "$ENV_FILE" ]]; then
 fi
 
 uid="${OH_WORKSPACE_UID:-10001}"
+host_uid="${OH_HOST_UID:-}"
+host_gid="${OH_HOST_GID:-${OH_HOST_UID:-}}"
 workspaces_root="${OH_WORKSPACES_ROOT:-}"
 allowlist="${OH_PROJECT_SLUGS:-}"
 
@@ -32,6 +34,20 @@ grant_one() {
   if [[ ! -d "$target" ]]; then
     echo "[acl] skip missing dir: $target" >&2
     return 0
+  fi
+  if [[ -n "$host_uid" ]]; then
+    echo "[acl] restore owner ${host_uid}:${host_gid} on $target"
+    if [[ "$(id -u)" -eq 0 ]]; then
+      chown -R "${host_uid}:${host_gid}" "$target" || true
+    elif command -v docker >/dev/null 2>&1; then
+      # Prefer docker-as-root over interactive sudo (works in non-TTY agent shells).
+      docker run --rm -v "$target:/workspace" alpine:3.20 \
+        chown -R "${host_uid}:${host_gid}" /workspace || true
+    elif command -v sudo >/dev/null 2>&1; then
+      sudo chown -R "${host_uid}:${host_gid}" "$target" || true
+    else
+      echo "[acl] WARN: cannot restore owner (need root, docker, or sudo)" >&2
+    fi
   fi
   echo "[acl] grant u:${uid}:rwX (default+access) on $target"
   # Some trees have root-owned / immutable bits — best-effort.
