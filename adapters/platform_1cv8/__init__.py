@@ -14,6 +14,8 @@ from adapters.platform_1cv8.check_modules import (
     check_modules,
     normalize_modes,
     parse_check_modules_out,
+    prepare_linux_display,
+    resolve_display,
 )
 from adapters.platform_1cv8.check_modules import (
     RunFn as CheckModulesRunFn,
@@ -88,6 +90,8 @@ __all__ = [
     "is_running",
     "normalize_modes",
     "parse_check_modules_out",
+    "prepare_linux_display",
+    "resolve_display",
     "spawn_detached",
     "start_enterprise_client",
     "stop_client",

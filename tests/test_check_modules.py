@@ -13,6 +13,8 @@ from adapters.platform_1cv8.check_modules import (
     check_modules,
     normalize_modes,
     parse_check_modules_out,
+    prepare_linux_display,
+    resolve_display,
 )
 from adapters.platform_ibcmd.constants import CODE_CHECK_FAILED
 
@@ -191,3 +193,65 @@ def test_check_modules_failure_parses_out(tmp_path: Path) -> None:
         check_modules(onecv8, ib_path=ib, out_log=out, run=run)
     assert len(exc.value.diagnostics) == 1
     assert exc.value.diagnostics[0]["line"] == 2
+
+
+def test_resolve_display_priority(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ONEC_CHECK_DISPLAY", raising=False)
+    monkeypatch.delenv("ONEC_DISPLAY", raising=False)
+    monkeypatch.delenv("DISPLAY", raising=False)
+    assert resolve_display() is None
+
+    monkeypatch.setenv("DISPLAY", ":0")
+    assert resolve_display() == ":0"
+
+    monkeypatch.setenv("ONEC_DISPLAY", ":98")
+    assert resolve_display() == ":98"
+
+    monkeypatch.setenv("ONEC_CHECK_DISPLAY", ":99")
+    assert resolve_display() == ":99"
+
+
+def test_prepare_linux_display_injects_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.setenv("ONEC_DISPLAY", ":99")
+    argv = [str(tmp_path / "1cv8"), "DESIGNER"]
+    wrapped, env = prepare_linux_display(argv)
+    assert wrapped == argv
+    assert env["DISPLAY"] == ":99"
+
+
+def test_prepare_linux_display_wraps_xvfb(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("ONEC_CHECK_DISPLAY", raising=False)
+    monkeypatch.delenv("ONEC_DISPLAY", raising=False)
+    monkeypatch.delenv("DISPLAY", raising=False)
+    # Package __init__ shadows submodule name ``check_modules``; patch shutil.
+    monkeypatch.setattr(
+        "shutil.which",
+        lambda name: "/usr/bin/xvfb-run" if name == "xvfb-run" else None,
+    )
+    argv = [str(tmp_path / "1cv8"), "DESIGNER"]
+    wrapped, _env = prepare_linux_display(argv)
+    assert wrapped[:3] == ["/usr/bin/xvfb-run", "-a", str(tmp_path / "1cv8")]
+
+
+def test_check_modules_255_empty_out_suggests_display(tmp_path: Path) -> None:
+    onecv8 = tmp_path / "1cv8"
+    onecv8.write_text("", encoding="utf-8")
+    ib = tmp_path / "ib"
+    ib.mkdir()
+    out = tmp_path / "out.log"
+
+    def run(argv: list[str], timeout: float) -> ProcessRunResult:
+        return ProcessRunResult(returncode=255, argv=argv)
+
+    with pytest.raises(CheckModulesError) as exc:
+        check_modules(onecv8, ib_path=ib, out_log=out, run=run)
+    assert exc.value.code == CODE_CHECK_FAILED
+    assert "255" in exc.value.message
+    diag = exc.value.diagnostics[0]
+    assert "suggestion" in diag
+    assert "DISPLAY" in diag["suggestion"]

@@ -83,6 +83,7 @@ compose up
 | toolchain cache / tools share | `TOOLCHAIN_*` / `TOOLS_SHARE_*` |
 | `--network` | `OH_COMPOSE_NETWORK` (DNS → `bsl-ls`, …) |
 | entrypoint + scripts | `OH_AGENT_HOST_DIR` (без rebuild образа) |
+| `DISPLAY` | `:99` (Xvfb в entrypoint; нужен `1cv8` /CheckModules) |
 | MCP forwarder env | `MCP_LOCAL_FORWARD=1` |
 
 В conversation `mcp-local-forward.py` слушает `127.0.0.1:1876x` и проксирует на sibling по DNS — те же URL, что в Settings (`http://127.0.0.1:…/mcp`), работают и для Canvas Test, и в чате.
@@ -123,10 +124,11 @@ LLM_REASONING_EFFORT=none
 | `bsl-ls` | `http://127.0.0.1:${BSLLS_MCP_PORT}/mcp` (default 18767) | root → `/workspaces` |
 | `v8std-mcp` | `http://127.0.0.1:${V8STD_MCP_PORT}/mcp` (default 18766) | + `v8std-site` |
 | `mcp-atlassian` | `http://127.0.0.1:${MCP_ATLASSIAN_PORT}/mcp` (default 18768) | Jira/Confluence |
-| `1c-dev` | stdio `1c-dev mcp` | внутри conversation |
+| `1c-dev` | stdio `1c-dev mcp` | внутри conversation; bootstrap сидит `env.DISPLAY=:99` (stdio MCP часто без наследования env) |
 
 UI **Test connection** для stdio часто красный (в Canvas нет бинаря `1c-dev`) — нормально.  
-Не добавляй в UI STDIO `uvx mcp-atlassian` — в sandbox нет `uvx`/creds.
+Не добавляй в UI STDIO `uvx mcp-atlassian` — в sandbox нет `uvx`/creds.  
+После смены MCP env — **новый чат** (или `openhands-bootstrap` + новый чат), иначе старый stdio-процесс без `DISPLAY`.
 
 Jira: в `.env` `JIRA_*`; hostname часто только через `HTTP_PROXY` — не клади jira.* в `NO_PROXY`.
 

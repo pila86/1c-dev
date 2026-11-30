@@ -190,8 +190,11 @@ while [[ $i -le $# ]]; do
     fi
     # Sibling MCP live in compose. NO_PROXY: Settings 127.0.0.1 + compose DNS.
     _no_proxy="${NO_PROXY:-localhost,127.0.0.1,::1,.local,host.docker.internal,bsl-ls,v8std-mcp,v8std,v8std-site,mcp,mcp-atlassian}"
+    # DISPLAY for 1cv8 DESIGNER /CheckModules (Xvfb started by conversation entrypoint).
+    _display="${DISPLAY:-:99}"
     out+=(
       -e "ONEC_TOOLCHAIN_BAKE=${ONEC_TOOLCHAIN_BAKE:-/opt/1c-dev-cache/1c-dev}"
+      -e "DISPLAY=${_display}"
       -e "MCP_LOCAL_FORWARD=${MCP_LOCAL_FORWARD:-1}"
       -e "BSLLS_MCP_PORT=${BSLLS_MCP_PORT:-18767}"
       -e "V8STD_MCP_PORT=${V8STD_MCP_PORT:-18766}"

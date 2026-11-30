@@ -396,16 +396,21 @@ def ensure_project_agent_profiles() -> None:
 
 
 def seed_mcp() -> None:
+    # OpenHands may spawn stdio MCP with a stripped env (no DISPLAY inherited).
+    # Designer /CheckModules needs DISPLAY even in batch (see ADR-030).
+    # Marker includes DISPLAY so older seeds without env are replaced on bootstrap.
+    display = os.environ.get("DISPLAY", ":99")
     upsert_mcp(
         "1c-dev",
         {
             "transport": "stdio",
             "command": "1c-dev",
             "args": ["mcp"],
+            "env": {"DISPLAY": display},
             "description": "1c-dev toolchain MCP (stdio inside conversation /workspace)",
             "enabled": True,
         },
-        '"1c-dev"',
+        f'"DISPLAY": "{display}"',
     )
 
     mapping = {

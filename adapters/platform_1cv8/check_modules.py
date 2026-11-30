@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -17,6 +18,15 @@ from core.diagnostics import error as diag_error
 
 DEFAULT_MODES: tuple[str, ...] = ("Server",)
 DEFAULT_TIMEOUT_SEC = 600.0
+
+# Prefer check-specific override, then shared ONEC_DISPLAY, then process DISPLAY.
+_DISPLAY_ENV_KEYS = ("ONEC_CHECK_DISPLAY", "ONEC_DISPLAY", "DISPLAY")
+
+_DISPLAY_SUGGESTION = (
+    "проверьте, что DISPLAY доступен "
+    "(в headless — запустите Xvfb и задайте DISPLAY / ONEC_DISPLAY / "
+    "ONEC_CHECK_DISPLAY, или установите xvfb-run)"
+)
 
 # {ОбщийМодуль.BrokenServer.Модуль(2,8)}: message
 # {CommonModule.BrokenServer.Module(2,8)}: message
@@ -95,6 +105,36 @@ class ProcessRunResult:
 RunFn = Callable[[list[str], float], ProcessRunResult]
 
 
+def resolve_display() -> str | None:
+    """Return display value from ONEC_CHECK_DISPLAY / ONEC_DISPLAY / DISPLAY."""
+    for key in _DISPLAY_ENV_KEYS:
+        value = (os.environ.get(key) or "").strip()
+        if value:
+            return value
+    return None
+
+
+def prepare_linux_display(
+    argv: list[str],
+) -> tuple[list[str], dict[str, str]]:
+    """
+    Prepare argv/env so Designer can start on Linux headless.
+
+    Priority: inject resolved DISPLAY into child env; if none — wrap with
+    ``xvfb-run -a`` when available (same pattern as YaXUnit, ADR-029).
+    """
+    args = list(argv)
+    env = os.environ.copy()
+    display = resolve_display()
+    if display:
+        env["DISPLAY"] = display
+        return args, env
+    xvfb = shutil.which("xvfb-run")
+    if xvfb is not None:
+        return [xvfb, "-a", *args], env
+    return args, env
+
+
 def normalize_modes(modes: Sequence[str] | None) -> list[str]:
     """Return non-empty unique mode names (Designer flag without leading ``-``)."""
     if not modes:
@@ -135,6 +175,10 @@ def build_check_modules_argv(
     """
     Build argv for ``1cv8 DESIGNER … /CheckModules [-Extension name] -Mode…``.
 
+    ``/F`` must be the **directory** of the file IB (folder that contains
+    ``1Cv8.1CD``), not the ``.1CD`` file path — Designer 8.5.x rejects the file
+    with «The infobase is not found» / exit 255.
+
     Extension is a ``/CheckModules`` flag (``-Extension <name>``), not a
     top-level ``/Extension`` Designer switch (ITS / batch practice).
     """
@@ -159,6 +203,7 @@ def build_check_modules_argv(
 def default_run(argv: list[str], timeout: float) -> ProcessRunResult:
     """Run process in a new session; on timeout kill the process group."""
     args = list(argv)
+    env: dict[str, str] | None = None
     if sys.platform == "win32":
         creationflags = 0x00000200  # CREATE_NEW_PROCESS_GROUP
         proc = subprocess.Popen(
@@ -181,6 +226,7 @@ def default_run(argv: list[str], timeout: float) -> ProcessRunResult:
                 proc.wait(timeout=2)
             return ProcessRunResult(returncode=124, argv=args, timed_out=True)
 
+    args, env = prepare_linux_display(args)
     proc = subprocess.Popen(
         args,
         stdin=subprocess.DEVNULL,
@@ -188,6 +234,7 @@ def default_run(argv: list[str], timeout: float) -> ProcessRunResult:
         stderr=subprocess.DEVNULL,
         close_fds=True,
         start_new_session=True,
+        env=env,
     )
     try:
         returncode = proc.wait(timeout=timeout)
@@ -266,6 +313,11 @@ def check_modules(
 
     When ``extension`` is set, passes ``-Extension <name>`` (extension modules).
     Raises ``CheckModulesError`` on timeout, non-zero exit, or parsed errors.
+
+    On Linux, ``default_run`` injects ``ONEC_CHECK_DISPLAY`` / ``ONEC_DISPLAY`` /
+    ``DISPLAY`` into the child env, or wraps with ``xvfb-run -a`` when no
+    display is set (headless). Exit 255 with empty ``/Out`` is treated as a
+    likely missing-DISPLAY failure.
     """
     out_log.parent.mkdir(parents=True, exist_ok=True)
     if out_log.exists():
@@ -312,6 +364,9 @@ def check_modules(
     detail = out_text.strip() or f"код возврата {result.returncode}"
     if len(detail) > 800:
         detail = detail[:800] + "…"
+    suggestion = None
+    if result.returncode == 255 and not out_text.strip() and sys.platform != "win32":
+        suggestion = _DISPLAY_SUGGESTION
     raise CheckModulesError(
         f"/CheckModules завершился с ошибкой: {detail}",
         code=CODE_CHECK_FAILED,
@@ -320,6 +375,7 @@ def check_modules(
                 f"/CheckModules завершился с ошибкой: {detail}",
                 code=CODE_CHECK_FAILED,
                 source="platform",
+                suggestion=suggestion,
             )
         ],
     )

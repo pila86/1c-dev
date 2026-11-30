@@ -2,5 +2,8 @@
   "transport": "stdio",
   "command": "1c-dev",
   "args": ["mcp"],
+  "env": {
+    "DISPLAY": ":99"
+  },
   "description": "1c-dev toolchain MCP (stdio inside conversation /workspace)"
 }

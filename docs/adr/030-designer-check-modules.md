@@ -2,7 +2,8 @@
 
 **Статус:** Accepted  
 **Дата:** 2026-10-08  
-**Обновлено:** 2026-10-12 — один проход без platform `-Extension`
+**Обновлено:** 2026-11-30 — headless DISPLAY/`xvfb-run`; `/F` = каталог IB  
+**Ранее:** 2026-10-12 — один проход без platform `-Extension`
 
 ## Контекст
 
@@ -30,11 +31,19 @@ ibcmd infobase config check
 `adapters/platform_1cv8/` — subprocess:
 
 ```text
-1cv8 DESIGNER /F<ib> /DisableStartupDialogs /DisableStartupMessages
+1cv8 DESIGNER /F<ib-dir> /DisableStartupDialogs /DisableStartupMessages
   /Out <log> /CheckModules -Server [-ThinClient …]
 ```
 
-`/Out` → `.1c-dev/runtime/check-modules.out`. Парсинг → structured diagnostics (`object`, `module`, `line`, `column`, `source: "platform"`; если платформа пишет префикс имени расширения в `/Out` — `relatedObject: Extension.<name>`). Паттерн запуска/timeout — как у YaXUnit (ADR-029), без xvfb для DESIGNER batch.
+`/F` принимает **каталог** file IB (папка с `1Cv8.1CD`), а не путь к файлу `1Cv8.1CD` — на Linux-сборке 8.5.x путь к файлу даёт «The infobase is not found» / exit 255. Tool всегда передаёт каталог (как ibcmd).
+
+`/Out` → `.1c-dev/runtime/check-modules.out`. Парсинг → structured diagnostics (`object`, `module`, `line`, `column`, `source: "platform"`; если платформа пишет префикс имени расширения в `/Out` — `relatedObject: Extension.<name>`).
+
+Паттерн запуска/timeout — как у YaXUnit (ADR-029). Linux DESIGNER (wxWidgets) требует **любой** `DISPLAY` даже в batch `/CheckModules`: без него процесс мгновенно завершается кодом **255** без записи `/Out`. Headless-обвязка в `default_run`:
+
+1. `ONEC_CHECK_DISPLAY` → `ONEC_DISPLAY` → `DISPLAY` — инъекция в env дочернего процесса;
+2. если display не задан и на PATH есть `xvfb-run` — обёртка `xvfb-run -a` (как test/YaXUnit);
+3. rc **255** + пустой `/Out` → diagnostic с `suggestion` про DISPLAY/Xvfb/`xvfb-run`.
 
 ### Режимы
 
@@ -79,6 +88,7 @@ Payload `steps`: `metadata`, `modules`.
 - CLI/MCP `check` меняет контракт: нужен `1cv8`; payload `steps` = `metadata` / `modules`.
 - AGENTS / README: check = один платформенный проход metadata + синтаксис модулей; цикл агента — `build → check` (без auto-build).
 - Integration-тесты check требуют и ibcmd, и 1cv8.
+- Headless/MCP: задать `DISPLAY` (или `ONEC_DISPLAY` / `ONEC_CHECK_DISPLAY`) либо иметь `xvfb-run`; sandbox `docker/agent` прокидывает `DISPLAY=:99` в conversation и в stdio MCP `1c-dev`.
 
 ## Связанные решения
 
