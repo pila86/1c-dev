@@ -47,6 +47,8 @@ Conversation entrypoint **не** делает `chown` на `/workspace`.
 OH_WORKSPACES_ROOT/
   erp/          ← git clone
   zup/
+  .oh-runtime/  ← per-chat .1c-dev (не коммитить)
+    erp/<convid>/
 ```
 
 | UI | Runtime |
@@ -57,6 +59,14 @@ OH_WORKSPACES_ROOT/
 
 Параллельные чаты с разными профилями монтируют разные checkout’ы.  
 Опционально `OH_PROJECT_SLUGS=erp,zup` — сидить только эти slug’и (иначе все подкаталоги с `.git`).
+
+### Overlay `.1c-dev` на чат
+
+По умолчанию (`OH_1C_DEV_OVERLAY=1`) каждый conversation получает **свой**  
+`$OH_WORKSPACES_ROOT/.oh-runtime/<slug>/<convid>` → `/workspace/.1c-dev`  
+(сид `project.yaml` / `tools.yaml` из checkout при первом старте; ИБ/publish/debug не шарятся).  
+Исходники и git checkout остаются общими между чатами одного профиля.  
+Выключить: `OH_1C_DEV_OVERLAY=0` (снова общий `.1c-dev` в checkout).
 
 Для BSL LS в профиле есть reminder: `register_workspace_folder("/workspaces/<slug>")`  
 (`bsl-ls` монтирует весь корень RO на `/workspaces`).
@@ -80,6 +90,7 @@ compose up
 | Inject | Откуда |
 |--------|--------|
 | `/workspace` RW | `OH_WORKSPACES_ROOT/<agent-profile>` (из `OH_RUNTIME_LAUNCHED_PROFILE`) |
+| `/workspace/.1c-dev` RW | `.oh-runtime/<slug>/<convid>` (`OH_1C_DEV_OVERLAY`, default on) |
 | toolchain cache / tools share | `TOOLCHAIN_*` / `TOOLS_SHARE_*` |
 | `--network` | `OH_COMPOSE_NETWORK` (DNS → `bsl-ls`, …) |
 | entrypoint + scripts | `OH_AGENT_HOST_DIR` (без rebuild образа) |
@@ -181,6 +192,7 @@ docker build -t 1c-agent-oh:8.5.1-edt2026.2 \
 | `OH_DEFAULT_PROJECT` | slug для profile `default` |
 | `OH_PROJECT_SLUGS` | опц. allowlist профилей |
 | `OH_HOST_UID` / `OH_HOST_GID` | владелец checkout + ACL на хосте (`id -u` / `id -g`) |
+| `OH_1C_DEV_OVERLAY` | `1` (default) — свой `.1c-dev` на чат; `0` — общий из checkout |
 | `OH_AGENT_HOST_DIR` | abs path `docker/agent` для bind entrypoint/scripts |
 | `OH_COMPOSE_NETWORK` | сеть стека для conversation |
 | `LLM_*` | сид provider + profile |

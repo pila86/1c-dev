@@ -11,6 +11,7 @@
 # Conversation containers are NOT listed below — Canvas starts them via docker.sock.
 # scripts/docker-wrapper.sh (mounted as /usr/local/bin/docker) injects on docker run:
 #   OH_WORKSPACES_ROOT/<agent-profile> → /workspace (via OH_RUNTIME_LAUNCHED_PROFILE),
+#   .oh-runtime/<slug>/<convid> → /workspace/.1c-dev (per-chat overlay),
 #   toolchain cache/share, --network OH_COMPOSE_NETWORK, entrypoint/scripts. See README.
 
 name: 1c-agent
@@ -102,6 +103,27 @@ services:
               fi
             fi
           done
+
+          # Per-conversation .1c-dev overlays live here; default ACL for new conv dirs.
+          runtime_root="$$root/.oh-runtime"
+          mkdir -p "$$runtime_root"
+          if [ -n "$$host_uid" ]; then
+            echo "workspace owner restore $${host_uid}:$${host_gid} on $$runtime_root"
+            chown -R "$${host_uid}:$${host_gid}" "$$runtime_root" || true
+          fi
+          echo "workspace ACL u:$${uid}:rwX on $$runtime_root"
+          setfacl -R -m "u:$${uid}:rwX" "$$runtime_root" || true
+          setfacl -R -d -m "u:$${uid}:rwX" "$$runtime_root" || true
+          if [ -n "$$host_uid" ]; then
+            echo "workspace ACL u:$${host_uid}:rwX on $$runtime_root"
+            setfacl -R -m "u:$${host_uid}:rwX" "$$runtime_root" || true
+            setfacl -R -d -m "u:$${host_uid}:rwX" "$$runtime_root" || true
+          fi
+          if su-exec "$${uid}:$${uid}" sh -c "touch '$$runtime_root/.oh-acl-ok' && rm -f '$$runtime_root/.oh-acl-ok'"; then
+            echo "workspace ACL probe ok (agent): $$runtime_root"
+          else
+            echo "workspace ACL probe WARN: $$runtime_root (setfacl applied; touch as $${uid} failed)"
+          fi
         fi
     restart: "no"
 
@@ -149,6 +171,11 @@ services:
       OH_INJECT_WORKSPACES_ROOT: ${OH_WORKSPACES_ROOT:-}
       OH_DEFAULT_PROJECT: ${OH_DEFAULT_PROJECT:-}
       OH_INJECT_IMAGE_MATCH: ${AGENT_SERVER_IMAGE_REPOSITORY:-1c-agent-oh}
+      # Per-chat .1c-dev overlay under OH_WORKSPACES_ROOT/.oh-runtime/<slug>/<convid>.
+      OH_1C_DEV_OVERLAY: ${OH_1C_DEV_OVERLAY:-1}
+      OH_HOST_UID: ${OH_HOST_UID:-}
+      OH_HOST_GID: ${OH_HOST_GID:-}
+      OH_WORKSPACE_UID: ${OH_WORKSPACE_UID:-10001}
       # Named volumes (not host paths) — no chown/ACL. docker run -v name:dest works.
       OH_INJECT_TOOLCHAIN_CACHE_HOST: ${TOOLCHAIN_CACHE_VOLUME:-1c-agent_toolchain_cache}
       OH_INJECT_TOOLS_SHARE_HOST: ${TOOLS_SHARE_VOLUME:-1c-agent_tools_share}
@@ -169,6 +196,7 @@ services:
       # Intercepts `docker run` for 1c-agent-oh — see scripts/docker-wrapper.sh
       - ./scripts/docker-wrapper.sh:/usr/local/bin/docker:ro
       - ./scripts/resolve-oh-workspace.py:/usr/local/bin/resolve-oh-workspace.py:ro
+      - ./scripts/ensure-oh-1c-dev-overlay.sh:/usr/local/bin/ensure-oh-1c-dev-overlay.sh:ro
     restart: unless-stopped
     healthcheck:
       test:

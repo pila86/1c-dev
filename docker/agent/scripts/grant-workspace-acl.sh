@@ -8,8 +8,8 @@
 # Use this script to refresh without restarting the stack (e.g. after a new clone).
 #
 # Usage:
-#   ./grant-workspace-acl.sh                  # OH_PROJECT_SLUGS or all under OH_WORKSPACES_ROOT
-#   ./grant-workspace-acl.sh /path/to/one     # single checkout
+#   ./grant-workspace-acl.sh                  # projects + .oh-runtime under OH_WORKSPACES_ROOT
+#   ./grant-workspace-acl.sh /path/to/one     # single checkout or overlay tree
 set -euo pipefail
 AGENT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 ENV_FILE="${ENV_FILE:-$AGENT_DIR/.env}"
@@ -101,4 +101,10 @@ fi
 for d in "${dirs[@]}"; do
   grant_one "$d"
 done
+
+# Per-conversation .1c-dev overlays (created by docker-wrapper / ensure script).
+runtime_root="${workspaces_root}/.oh-runtime"
+mkdir -p "$runtime_root"
+grant_one "$runtime_root"
+
 echo "[acl] done — commits as uid ${uid} should work; push remains your choice on the host"

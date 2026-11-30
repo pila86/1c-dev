@@ -13,6 +13,7 @@ set -euo pipefail
 
 REAL_DOCKER="${REAL_DOCKER:-/usr/bin/docker}"
 RESOLVE_PY="${OH_RESOLVE_WORKSPACE_PY:-/usr/local/bin/resolve-oh-workspace.py}"
+ENSURE_OVERLAY_SH="${OH_ENSURE_1C_DEV_OVERLAY_SH:-/usr/local/bin/ensure-oh-1c-dev-overlay.sh}"
 
 if [[ "${1:-}" != "run" ]]; then
   exec "$REAL_DOCKER" "$@"
@@ -24,6 +25,8 @@ CACHE_HOST="${OH_INJECT_TOOLCHAIN_CACHE_HOST:-}"
 SHARE_HOST="${OH_INJECT_TOOLS_SHARE_HOST:-}"
 # Compose project network (name: 1c-agent → 1c-agent_default)
 COMPOSE_NET="${OH_INJECT_COMPOSE_NETWORK:-1c-agent_default}"
+# Per-conversation .1c-dev overlay (default on). Set OH_1C_DEV_OVERLAY=0 to disable.
+OVERLAY_ENABLED="${OH_1C_DEV_OVERLAY:-1}"
 
 ours=0
 for a in "$@"; do
@@ -117,6 +120,7 @@ is_workspace_mount() {
 }
 
 REPO_HOST=""
+OVERLAY_HOST=""
 if [[ -n "$WORKSPACES_ROOT" ]]; then
   PROFILE_ID="$(extract_launched_profile_id "$@" || true)"
   CONV_ID="$(extract_conversation_id_from_env "$@" || true)"
@@ -125,17 +129,56 @@ if [[ -n "$WORKSPACES_ROOT" ]]; then
   if ! REPO_HOST="$(resolve_repo_host "$PROFILE_ID" "$CONV_ID")"; then
     exit 1
   fi
+  # Per-chat .1c-dev: isolate runtime/publish/debug from shared checkout sources.
+  case "${OVERLAY_ENABLED}" in
+    0 | false | FALSE | no | NO | off | OFF) ;;
+    *)
+      if [[ -z "${CONV_ID:-}" ]]; then
+        printf '[docker-wrapper] WARN: OH_1C_DEV_OVERLAY on but no conv_id — shared .1c-dev\n' >&2
+      elif [[ ! -f "$ENSURE_OVERLAY_SH" ]]; then
+        printf '[docker-wrapper] WARN: ensure overlay script missing (%s)\n' \
+          "$ENSURE_OVERLAY_SH" >&2
+      else
+        slug="${REPO_HOST##*/}"
+        if OVERLAY_HOST="$(
+          bash "$ENSURE_OVERLAY_SH" \
+            --root "$WORKSPACES_ROOT" \
+            --slug "$slug" \
+            --conv-id "$CONV_ID" \
+            --repo "$REPO_HOST"
+        )"; then
+          OVERLAY_HOST="$(printf '%s' "$OVERLAY_HOST" | tr -d '\r' | tail -n 1)"
+        else
+          printf '[docker-wrapper] ERROR: ensure-oh-1c-dev-overlay failed\n' >&2
+          exit 1
+        fi
+      fi
+      ;;
+  esac
 fi
+
+is_1c_dev_mount() {
+  local spec="$1"
+  case "$spec" in
+    *:/workspace/.1c-dev | *:/workspace/.1c-dev:*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
 
 out=()
 injected=0
 i=1
 while [[ $i -le $# ]]; do
   a="${!i}"
-  # Drop -v/--volume that already targets /workspace (OH empty runtime dir).
+  # Drop -v/--volume that already targets /workspace (OH empty runtime dir)
+  # or /workspace/.1c-dev (we inject our overlay).
   if [[ "$a" == "-v" || "$a" == "--volume" ]]; then
     next=$((i + 1))
     if [[ $next -le $# ]] && is_workspace_mount "${!next}"; then
+      i=$((i + 2))
+      continue
+    fi
+    if [[ $next -le $# ]] && is_1c_dev_mount "${!next}"; then
       i=$((i + 2))
       continue
     fi
@@ -186,6 +229,10 @@ while [[ $i -le $# ]]; do
         -e "GIT_COMMITTER_NAME=${GIT_COMMITTER_NAME:-${GIT_AUTHOR_NAME:-OpenHands Agent}}"
         -e "GIT_COMMITTER_EMAIL=${GIT_COMMITTER_EMAIL:-${GIT_AUTHOR_EMAIL:-openhands@local}}"
       )
+      if [[ -n "$OVERLAY_HOST" ]]; then
+        printf '[docker-wrapper] /workspace/.1c-dev <- %s\n' "$OVERLAY_HOST" >&2
+        out+=(-v "${OVERLAY_HOST}:/workspace/.1c-dev")
+      fi
     fi
     if [[ -n "$CACHE_HOST" ]]; then
       # Host path or named volume (e.g. 1c-agent_toolchain_cache).
