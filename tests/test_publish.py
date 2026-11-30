@@ -21,13 +21,18 @@ from core.project import init_project
 from core.publish import (
     CODE_APACHE_FAILED,
     CODE_BACKEND_UNSUPPORTED,
+    CODE_IBSRV_FAILED,
     CODE_IBSRV_MISSING,
+    CODE_MEMLOCK,
+    CODE_PIDS,
     CODE_PROJECT,
     CODE_WEBINST_MISSING,
     run_down,
     run_status,
     run_up,
 )
+from core.publish.memlock import MemlockLimits
+from core.publish.pids import PidsSnapshot
 from core.toolchain.resolve import ApacheResolve
 from tests.helpers_project import bootstrap_configuration_project
 
@@ -136,6 +141,7 @@ def test_publish_up_idempotent(tmp_path: Path) -> None:
         ibsrv_run=ibsrv_run,
         is_alive=lambda pid: pid == 9991,
         settle_seconds=0,
+        health_seconds=0,
         wait_lock_seconds=0,
     )
     assert result.status == "ok"
@@ -186,6 +192,7 @@ def test_publish_up_starts_daemon(tmp_path: Path) -> None:
         ibsrv_run=ibsrv_run,
         is_alive=lambda pid: pid == 4242,
         settle_seconds=0,
+        health_seconds=0,
         wait_lock_seconds=1.0,
     )
     assert result.status == "ok"
@@ -277,6 +284,7 @@ def test_publish_webinst_up(tmp_path: Path) -> None:
         ),
         is_alive=lambda pid: pid == 5555,
         settle_seconds=0,
+        health_seconds=0,
         wait_lock_seconds=1.0,
     )
     assert result.status == "ok"
@@ -340,6 +348,7 @@ def test_publish_webinst_custom_address(tmp_path: Path) -> None:
         ),
         is_alive=lambda pid: pid == 5556,
         settle_seconds=0,
+        health_seconds=0,
         wait_lock_seconds=1.0,
     )
     assert result.status == "ok"
@@ -376,6 +385,7 @@ def test_publish_webinst_missing_ws_module(tmp_path: Path) -> None:
             source="cache",
         ),
         settle_seconds=0,
+        health_seconds=0,
         wait_lock_seconds=0,
     )
     assert result.status == "failed"
@@ -403,6 +413,7 @@ def test_publish_webinst_missing_apache(tmp_path: Path) -> None:
         discover=lambda: _fake_discovery(ibcmd=ibcmd, ibsrv=None, webinst=None),
         apache_home=ApacheResolve(found=False),
         settle_seconds=0,
+        health_seconds=0,
         wait_lock_seconds=0,
     )
     assert result.status == "failed"
@@ -418,10 +429,187 @@ def test_publish_up_missing_ibsrv(tmp_path: Path) -> None:
         root,
         discover=lambda: _fake_discovery(ibcmd=ibcmd, ibsrv=None),
         settle_seconds=0,
+        health_seconds=0,
         wait_lock_seconds=0,
     )
     assert result.status == "failed"
     assert any(d.get("code") == CODE_IBSRV_MISSING for d in result.diagnostics)
+
+
+def test_publish_up_memlock_too_low(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Docker-default memlock must fail before false-positive running:true."""
+    root = _init_with_ib(tmp_path)
+    _force_ibsrv_default(root)
+    starts: list[list[str]] = []
+
+    monkeypatch.setattr(
+        "core.publish.run.try_raise_memlock",
+        lambda **_: (False, MemlockLimits(soft=8 * 1024 * 1024, hard=8 * 1024 * 1024)),
+    )
+
+    def ibsrv_run(argv: list[str]) -> IbsrvRunResult:
+        starts.append(argv)
+        return IbsrvRunResult(returncode=0, stdout="", stderr="", argv=argv)
+
+    result = run_up(
+        root,
+        discover=lambda: _fake_discovery(
+            ibcmd=tmp_path / "ibcmd",
+            ibsrv=tmp_path / "ibsrv",
+        ),
+        ibsrv_run=ibsrv_run,
+        settle_seconds=0,
+        health_seconds=0,
+        wait_lock_seconds=0,
+    )
+    assert result.status == "failed"
+    assert result.running is False
+    assert starts == []
+    diag = next(d for d in result.diagnostics if d.get("code") == CODE_MEMLOCK)
+    assert "MEMLOCK" in diag["message"].upper() or "memlock" in diag["message"].lower()
+    assert diag.get("suggestion")
+    assert "ulimit" in (diag.get("suggestion") or "")
+
+
+def test_publish_up_health_detects_early_exit(tmp_path: Path) -> None:
+    """Process that dies after lock.pid → failed, not running:true."""
+    root = _init_with_ib(tmp_path)
+    _force_ibsrv_default(root)
+    db = root / ".1c-dev" / "runtime" / "main"
+    ibcmd = tmp_path / "ibcmd"
+    ibsrv = tmp_path / "ibsrv"
+    ibcmd.write_text("", encoding="utf-8")
+    ibsrv.write_text("", encoding="utf-8")
+    alive_calls = {"n": 0}
+
+    def ibcmd_run(argv: list[str]) -> IbcmdRunResult:
+        out = next(a.split("=", 1)[1] for a in argv if a.startswith("--out="))
+        _write_yaml(Path(out), db_path=db)
+        return IbcmdRunResult(returncode=0, stdout="", stderr="", argv=argv)
+
+    def ibsrv_run(argv: list[str]) -> IbsrvRunResult:
+        data = next(a.split("=", 1)[1] for a in argv if a.startswith("--data="))
+        Path(data).mkdir(parents=True, exist_ok=True)
+        (Path(data) / "lock.pid").write_text("5555\n", encoding="utf-8")
+        return IbsrvRunResult(
+            returncode=0,
+            stdout="Stand-alone Server started.\nterminate called without an active exception\n",
+            stderr="",
+            argv=argv,
+        )
+
+    def is_alive(pid: int) -> bool:
+        if pid != 5555:
+            return False
+        alive_calls["n"] += 1
+        # First probes (lock wait) succeed; health loop sees death.
+        return alive_calls["n"] <= 2
+
+    result = run_up(
+        root,
+        discover=lambda: _fake_discovery(ibcmd=ibcmd, ibsrv=ibsrv),
+        ibcmd_run=ibcmd_run,
+        ibsrv_run=ibsrv_run,
+        is_alive=is_alive,
+        settle_seconds=0,
+        wait_lock_seconds=1.0,
+        health_seconds=0.5,
+    )
+    assert result.status == "failed"
+    assert result.running is False
+    diag = next(d for d in result.diagnostics if d.get("code") == CODE_IBSRV_FAILED)
+    assert "завершился" in diag["message"]
+    suggestion = diag.get("suggestion") or ""
+    assert "pids" in suggestion or "ulimit" in suggestion
+    assert not (
+        root / ".1c-dev" / "publish" / "local-ibsrv" / "data" / "lock.pid"
+    ).exists()
+
+
+def test_publish_up_pids_risk_without_taskset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Tight pids.max without taskset → 1CP012, no false running:true."""
+    root = _init_with_ib(tmp_path)
+    _force_ibsrv_default(root)
+    starts: list[list[str]] = []
+
+    monkeypatch.setattr(
+        "core.publish.run.pids_snapshot",
+        lambda: PidsSnapshot(max=512, current=30, cpus=16),
+    )
+    monkeypatch.setattr("core.publish.run.resolve_ibsrv_cpu_affinity", lambda _=None: None)
+    monkeypatch.setattr("core.publish.run.pids_risk_without_affinity", lambda _=None: True)
+
+    def ibsrv_run(argv: list[str]) -> IbsrvRunResult:
+        starts.append(argv)
+        return IbsrvRunResult(returncode=0, stdout="", stderr="", argv=argv)
+
+    result = run_up(
+        root,
+        discover=lambda: _fake_discovery(
+            ibcmd=tmp_path / "ibcmd",
+            ibsrv=tmp_path / "ibsrv",
+        ),
+        ibsrv_run=ibsrv_run,
+        settle_seconds=0,
+        health_seconds=0,
+        wait_lock_seconds=0,
+    )
+    assert result.status == "failed"
+    assert result.running is False
+    assert starts == []
+    assert any(d.get("code") == CODE_PIDS for d in result.diagnostics)
+
+
+def test_publish_up_passes_cpu_affinity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _init_with_ib(tmp_path)
+    _force_ibsrv_default(root)
+    db = root / ".1c-dev" / "runtime" / "main"
+    ibcmd = tmp_path / "ibcmd"
+    ibsrv = tmp_path / "ibsrv"
+    ibcmd.write_text("", encoding="utf-8")
+    ibsrv.write_text("", encoding="utf-8")
+    captured: list[list[str]] = []
+
+    monkeypatch.setattr("core.publish.run.resolve_ibsrv_cpu_affinity", lambda _=None: "0-1")
+    monkeypatch.setattr("core.publish.run.pids_risk_without_affinity", lambda _=None: False)
+
+    def ibcmd_run(argv: list[str]) -> IbcmdRunResult:
+        out = next(a.split("=", 1)[1] for a in argv if a.startswith("--out="))
+        _write_yaml(Path(out), db_path=db)
+        return IbcmdRunResult(returncode=0, stdout="", stderr="", argv=argv)
+
+    def ibsrv_run(argv: list[str]) -> IbsrvRunResult:
+        captured.append(argv)
+        data = next(a.split("=", 1)[1] for a in argv if a.startswith("--data="))
+        Path(data).mkdir(parents=True, exist_ok=True)
+        (Path(data) / "lock.pid").write_text("4243\n", encoding="utf-8")
+        return IbsrvRunResult(returncode=0, stdout="", stderr="", argv=argv)
+
+    # start_daemon wraps with taskset when which finds it
+    monkeypatch.setattr(
+        "adapters.ibsrv.client.shutil.which",
+        lambda name: "/usr/bin/taskset" if name == "taskset" else None,
+    )
+
+    result = run_up(
+        root,
+        discover=lambda: _fake_discovery(ibcmd=ibcmd, ibsrv=ibsrv),
+        ibcmd_run=ibcmd_run,
+        ibsrv_run=ibsrv_run,
+        is_alive=lambda pid: pid == 4243,
+        settle_seconds=0,
+        health_seconds=0,
+        wait_lock_seconds=1.0,
+    )
+    assert result.status == "ok"
+    assert captured
+    assert captured[0][:3] == ["/usr/bin/taskset", "-c", "0-1"]
 
 
 def test_cli_publish_status_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -478,6 +666,7 @@ def test_publish_up_backend_ensures_webinst_profile(tmp_path: Path) -> None:
         ),
         is_alive=lambda pid: pid == 7777,
         settle_seconds=0,
+        health_seconds=0,
         wait_lock_seconds=1.0,
     )
     assert result.status == "ok"
@@ -533,6 +722,7 @@ def test_publish_up_backend_selects_existing(tmp_path: Path) -> None:
         ),
         is_alive=lambda pid: pid == 8888,
         settle_seconds=0,
+        health_seconds=0,
         wait_lock_seconds=1.0,
     )
     assert result.status == "ok"
@@ -551,6 +741,7 @@ def test_publish_up_profile_backend_mismatch(tmp_path: Path) -> None:
         backend="webinst",
         discover=lambda: _fake_discovery(ibcmd=None, ibsrv=None),
         settle_seconds=0,
+        health_seconds=0,
         wait_lock_seconds=0,
     )
     assert result.status == "failed"

@@ -28,6 +28,17 @@ from core.doctor.result import DoctorResult
 from core.project.detect import detect_manifest
 from core.project.load import load_manifest as load_project_manifest
 from core.project.paths import scope_root_from_manifest
+from core.publish.memlock import (
+    format_memlock_human,
+    get_memlock_limits,
+    memlock_insufficient,
+)
+from core.publish.pids import (
+    PIDS_SUGGESTION,
+    format_pids_human,
+    needs_cpu_affinity,
+    pids_snapshot,
+)
 from core.toolchain.manifest import load_manifest
 from core.toolchain.resolve import (
     JarResolve,
@@ -49,6 +60,15 @@ _IBCMD_HINT = (
 _IBSRV_HINT = (
     "Опционально для publish: добавьте ibsrv в PATH "
     "(рядом с ibcmd в каталоге платформы)."
+)
+_MEMLOCK_HINT = (
+    "HTTP-публикация (ibsrv / сервер 1С) в контейнере требует "
+    "`--ulimit memlock=-1` (или memlock=268435456:268435456); "
+    "иначе ibsrv падает с core dump при mlock."
+)
+_PIDS_HINT = (
+    "HTTP-публикация ibsrv в контейнере с низким pids.max: "
+    f"{PIDS_SUGGESTION}."
 )
 _WEBINST_HINT = (
     "Опционально: бинарь webinst в PATH (1c-dev пишет vrd/conf сам; "
@@ -401,6 +421,29 @@ def run_doctor(
                 suggestion=_IBSRV_HINT,
             )
         )
+    else:
+        memlock = get_memlock_limits()
+        if memlock is not None and memlock_insufficient(memlock.soft, memlock.hard):
+            diagnostics.append(
+                warning(
+                    "RLIMIT_MEMLOCK слишком мал для publish ibsrv "
+                    f"({format_memlock_human(memlock)})",
+                    code="1CD022",
+                    source="doctor",
+                    suggestion=_MEMLOCK_HINT,
+                )
+            )
+        snap = pids_snapshot()
+        if needs_cpu_affinity(snap):
+            diagnostics.append(
+                warning(
+                    "cgroup pids.max может быть мал для ibsrv на всех CPU "
+                    f"({format_pids_human(snap)}); publish.up ограничит affinity",
+                    code="1CD023",
+                    source="doctor",
+                    suggestion=_PIDS_HINT,
+                )
+            )
     if not discovery.webinst.found:
         diagnostics.append(
             warning(

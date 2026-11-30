@@ -39,8 +39,25 @@ ENV HTTP_PROXY=${HTTP_PROXY} \
     no_proxy=${NO_PROXY} \
     HASP_SERVER_ADDR=${HASP_SERVER_ADDR}
 
+# BrowserToolSet needs a real Chromium on PATH. Ubuntu 24.04's apt
+# chromium-browser is a snap stub (unusable in Docker) — install Google Chrome
+# and symlink as /usr/bin/chromium for agent-server filesystem probe.
+# Conversation runs as uid 10001 with --cap-drop ALL → --no-sandbox required.
+ENV CHROME_BIN=/usr/bin/chromium \
+    PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium \
+    CHROMIUM_FLAGS="--no-sandbox --disable-setuid-sandbox --disable-dev-shm-usage --disable-gpu"
+
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends tini curl ca-certificates tmux \
+  && apt-get install -y --no-install-recommends \
+       tini curl ca-certificates tmux gnupg fonts-liberation \
+  && curl -fsSL https://dl.google.com/linux/linux_signing_key.pub \
+       | gpg --dearmor -o /usr/share/keyrings/google-chrome.gpg \
+  && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] http://dl.google.com/linux/chrome/deb/ stable main" \
+       > /etc/apt/sources.list.d/google-chrome.list \
+  && apt-get update \
+  && apt-get install -y --no-install-recommends google-chrome-stable \
+  && ln -sf /usr/bin/google-chrome-stable /usr/bin/chromium \
+  && ln -sf /usr/bin/google-chrome-stable /usr/bin/chromium-browser \
   && rm -rf /var/lib/apt/lists/* \
   && curl -fsSL \
       "https://github.com/OpenHands/software-agent-sdk/releases/download/v${OH_AGENT_SERVER_VERSION}/agent-server-${OH_AGENT_SERVER_VERSION}-linux-x86_64" \

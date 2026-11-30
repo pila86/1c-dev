@@ -33,9 +33,20 @@ LLM_NATIVE = os.environ.get("LLM_NATIVE_TOOL_CALLING", "true").lower() in (
     "true",
     "yes",
 )
+# Custom openai/* ids are unknown to LiteLLM → supports_vision=False unless overridden.
+# Default true: corp multimodal endpoints (e.g. qwen3.8 VL) need capability_overrides.
+LLM_SUPPORTS_VISION = os.environ.get("LLM_SUPPORTS_VISION", "true").lower() in (
+    "1",
+    "true",
+    "yes",
+)
 LLM_REASONING = os.environ.get("LLM_REASONING_EFFORT", "none")
 LLM_MAX_IN = int(os.environ.get("LLM_MAX_INPUT_TOKENS", "210000"))
 LLM_MAX_OUT = int(os.environ.get("LLM_MAX_OUTPUT_TOKENS", "32000"))
+# Align Canvas conversation_settings with compose OH_CONVERSATION_RUNTIME.
+OH_CONVERSATION_RUNTIME = (
+    os.environ.get("OH_CONVERSATION_RUNTIME") or "docker"
+).strip().lower()
 
 MCP_HTTP_SERVERS = os.environ.get("MCP_HTTP_SERVERS", "bsl-ls,v8std,atlassian")
 BSL_LS_URL = os.environ.get("MCP_BSL_LS_URL", "http://127.0.0.1:18767/mcp")
@@ -176,6 +187,10 @@ def ensure_llm_profile(connection_id: str | None) -> None:
         "max_input_tokens": LLM_MAX_IN,
         "max_output_tokens": LLM_MAX_OUT,
         "drop_params": True,
+        # Force vision for custom openai-compatible multimodal models (LiteLLM
+        # registry has no entry → otherwise Canvas refuses image understanding).
+        "capability_overrides": {"supports_vision": LLM_SUPPORTS_VISION},
+        "disable_vision": not LLM_SUPPORTS_VISION,
     }
     if connection_id:
         llm["provider_connection_id"] = connection_id
@@ -192,13 +207,51 @@ def ensure_llm_profile(connection_id: str | None) -> None:
     if code not in (200, 201):
         log(f"ERROR: save profile HTTP {code}: {resp}")
         return
-    log(f"LLM profile '{LLM_PROFILE_NAME}' saved (HTTP {code})")
+    log(
+        f"LLM profile '{LLM_PROFILE_NAME}' saved (HTTP {code}, "
+        f"supports_vision={LLM_SUPPORTS_VISION})"
+    )
 
     code, resp = api("POST", f"/api/profiles/{LLM_PROFILE_NAME}/activate", {})
     if code != 200:
         log(f"WARN: activate profile HTTP {code}: {resp}")
     else:
         log(f"LLM profile '{LLM_PROFILE_NAME}' activated")
+
+
+def ensure_conversation_settings() -> None:
+    """Keep conversation runtime / browser panel aligned with compose env."""
+    code, settings = api("GET", "/api/settings")
+    if code != 200 or not isinstance(settings, dict):
+        log(f"WARN: GET settings for conversation HTTP {code}")
+        return
+    cur = settings.get("conversation_settings")
+    if not isinstance(cur, dict):
+        cur = {}
+    wanted_runtime = OH_CONVERSATION_RUNTIME if OH_CONVERSATION_RUNTIME in (
+        "docker",
+        "local",
+    ) else "docker"
+    diff: dict[str, Any] = {}
+    if cur.get("default_runtime") != wanted_runtime:
+        diff["default_runtime"] = wanted_runtime
+    if cur.get("container_browser") is not True:
+        diff["container_browser"] = True
+    if not diff:
+        log(
+            f"conversation_settings ok "
+            f"(runtime={cur.get('default_runtime')}, browser=on)"
+        )
+        return
+    code, resp = api(
+        "PATCH",
+        "/api/settings",
+        {"conversation_settings_diff": diff},
+    )
+    if code != 200:
+        log(f"WARN: conversation_settings PATCH HTTP {code}: {resp}")
+        return
+    log(f"conversation_settings updated: {diff}")
 
 
 def mcp_entry(settings: dict[str, Any], key: str) -> dict[str, Any] | None:
@@ -494,6 +547,7 @@ def main() -> int:
     wait_ready()
     conn_id = ensure_provider_connection()
     ensure_llm_profile(conn_id)
+    ensure_conversation_settings()
     ensure_agent_profile_llm_ref()
     ensure_project_agent_profiles()
     seed_mcp()

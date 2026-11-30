@@ -2,7 +2,8 @@
 
 **Статус:** Accepted  
 **Дата:** 2026-09-29  
-**Обновлено:** 2026-09-29 — webinst + user-owned Apache в cache (#94); `--backend` / MCP `backend` с ensure `local-<backend>`; default backend = webinst
+**Обновлено:** 2026-11-30 — cgroup `pids.max` + `taskset` affinity; preflight memlock; health после `--daemon`  
+**Ранее:** 2026-09-29 — webinst + user-owned Apache в cache (#94); `--backend` / MCP `backend` с ensure `local-<backend>`; default backend = webinst
 
 ## Контекст
 
@@ -94,9 +95,31 @@ Default port **8315** (не 80 — bind без root). Default bind **`0.0.0.0`**
 | Системный `/etc/apache2` + sudo | Знакомый ops | Права, ломает DX | **Отвергнуто для #94** |
 | User-owned httpd в cache | Без sudo; conf в `.1c-dev/publish/` | Soft sync / OS gaps | **Принято (#94)** |
 
+### Контейнеры: `pids.max` и `RLIMIT_MEMLOCK`
+
+`ibsrv` на старте:
+
+1. Порождает пул worker-потоков **пропорционально числу видимых CPU**. При Docker
+   default `pids.max=512` и 16 ядрах пик ~490 потоков → исчерпание cgroup →
+   `std::terminate` / SIGABRT через ~1.5–3 с после «Stand-alone Server started.»
+2. Делает `mlock` сегментов SHM; при `memlock` soft/hard &lt; 16 МиБ — тот же abort
+   (другой корень, похожий симптом).
+
+`publish.up` (backend ibsrv):
+
+1. Memlock preflight → `1CP011` при hard &lt; 16 МиБ.
+2. Читает cgroup `pids.max` / `nproc`; при тесном лимите оборачивает старт в
+   `taskset -c 0-1` (override `ONEC_IBSRV_CPUSET`); если affinity нужна, а
+   `taskset` нет — `1CP012` вместо ложного `running: true`.
+3. После `--daemon` + `lock.pid`: health (`kill -0`, ~5 с); ранний выход →
+   `1CP002` + suggestion (pids/memlock) и очистка stale `lock.pid`.
+4. Doctor: `1CD022` (memlock), `1CD023` (pids).
+
+В `docker/agent`: `--ulimit memlock=-1` и `--pids-limit 4096`.
+
 ## Последствия
 
-- Doctor: capabilities `ibsrv`, `webinst` (requires `webinst` + `apache`).
+- Doctor: capabilities `ibsrv`, `webinst` (requires `webinst` + `apache`); gaps `1CD022`/`1CD023`.
 - Soft toolchain component `apache` в [ADR-013](013-packaging-toolchain-cache.md).
 - Не смешивать с metadata HTTPService (это объекты конфигурации, не публикация ИБ).
 

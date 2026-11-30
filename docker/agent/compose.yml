@@ -398,9 +398,13 @@ services:
       LLM_MODEL: ${LLM_MODEL:-openai/qwen3.8:27b}
       LLM_PROFILE_NAME: ${LLM_PROFILE_NAME:-local-qwen}
       LLM_NATIVE_TOOL_CALLING: ${LLM_NATIVE_TOOL_CALLING:-true}
+      # Custom openai/* multimodal models: LiteLLM has no registry entry.
+      LLM_SUPPORTS_VISION: ${LLM_SUPPORTS_VISION:-true}
       LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT:-none}
       LLM_MAX_INPUT_TOKENS: ${LLM_MAX_INPUT_TOKENS:-210000}
       LLM_MAX_OUTPUT_TOKENS: ${LLM_MAX_OUTPUT_TOKENS:-32000}
+      # Align Settings > conversation default_runtime with Canvas env.
+      OH_CONVERSATION_RUNTIME: ${OH_CONVERSATION_RUNTIME:-docker}
       MCP_HTTP_SERVERS: ${MCP_HTTP_SERVERS:-bsl-ls,v8std,atlassian}
       MCP_BSL_LS_URL: ${MCP_BSL_LS_URL:-http://127.0.0.1:18767/mcp}
       MCP_V8STD_URL: ${MCP_V8STD_URL:-http://127.0.0.1:18766/mcp}
@@ -455,6 +459,12 @@ services:
         aliases: [sandbox-debug]
     shm_size: "1gb"
     mem_limit: ${MEM_LIMIT:-16g}
+    # ibsrv: mlock needs unlimited memlock; thread pool needs headroom above 512.
+    pids_limit: ${PIDS_LIMIT:-4096}
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
     extra_hosts:
       - "host.docker.internal:host-gateway"
 

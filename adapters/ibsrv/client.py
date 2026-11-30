@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -50,12 +51,17 @@ def start_daemon(
     config: Path,
     data: Path,
     run: RunFn | None = None,
+    cpu_affinity: str | None = None,
 ) -> IbsrvRunResult:
     """
     Start ibsrv in daemon mode (HTTP-only local publish).
 
     Always passes ``--disable-direct-gate`` / ``--disable-ssh-gate`` so default
     ports 1541/1543 do not collide with a local cluster.
+
+    When ``cpu_affinity`` is set (e.g. ``0-1``) and ``taskset`` is on PATH,
+    wraps the argv so ibsrv sees fewer CPUs (keeps thread pool under cgroup
+    ``pids.max`` in Docker).
     """
     runner = run or default_run
     data.mkdir(parents=True, exist_ok=True)
@@ -67,6 +73,10 @@ def start_daemon(
         "--disable-direct-gate",
         "--disable-ssh-gate",
     ]
+    if cpu_affinity:
+        taskset = shutil.which("taskset")
+        if taskset is not None:
+            argv = [taskset, "-c", cpu_affinity, *argv]
     return runner(argv)
 
 

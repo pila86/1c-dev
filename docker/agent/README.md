@@ -84,6 +84,9 @@ compose up
 | `--network` | `OH_COMPOSE_NETWORK` (DNS → `bsl-ls`, …) |
 | entrypoint + scripts | `OH_AGENT_HOST_DIR` (без rebuild образа) |
 | `DISPLAY` | `:99` (Xvfb в entrypoint; нужен `1cv8` /CheckModules) |
+| `--ulimit memlock=-1` | нужен `publish.up` / ibsrv (иначе mlock → core dump) |
+| `--pids-limit 4096` | ibsrv пул потоков × CPU; default 512 → core dump |
+| `--shm-size 1g` | Chromium / BrowserToolSet (иначе /dev/shm 64MiB) |
 | MCP forwarder env | `MCP_LOCAL_FORWARD=1` |
 
 В conversation `mcp-local-forward.py` слушает `127.0.0.1:1876x` и проксирует на sibling по DNS — те же URL, что в Settings (`http://127.0.0.1:…/mcp`), работают и для Canvas Test, и в чате.
@@ -112,10 +115,20 @@ LLM_API_KEY=...
 LLM_MODEL=openai/qwen3.8:27b
 LLM_PROFILE_NAME=local-qwen
 LLM_NATIVE_TOOL_CALLING=true
+LLM_SUPPORTS_VISION=true
 LLM_REASONING_EFFORT=none
 ```
 
-Префикс `openai/` в модели обязателен для LiteLLM. После смены профиля — новый чат.
+Префикс `openai/` в модели обязателен для LiteLLM.  
+`LLM_SUPPORTS_VISION=true` пишет в профиль `capability_overrides.supports_vision` — иначе кастомный id вроде `openai/qwen3.8:27b` считается text-only (LiteLLM не знает модель), и Canvas отвечает «does not support image understanding». После смены профиля — **новый чат**.
+
+### Правая панель (Files / Browser)
+
+- Ссылки на **файлы** в чате открывают вкладку Files; агент может вызвать `canvas_ui_control` (`navigate_to_file` / `show_preview` / `open_tab`).
+- Вкладка **Browser** заполняется только после `browser_navigate` + `browser_get_state`. Обычный HTTP-линк в markdown **сам** URL в панель не подставляет (`canvas_ui_control open_tab=browser` только открывает пустую вкладку).
+- В образе `1c-agent-oh` нужен **Google Chrome** (Ubuntu snap-chromium в Docker не работает). Без бинаря agent-server **не регистрирует** `browser_tool_set` → у агента нет `browser_navigate`. После добавления Chrome: `SKIP_BASE=1 ./docker/agent/build-oh.sh` и **новый** чат.
+- Canvas часто стартует conversation с `OH_ENABLE_BROWSER=0` — тогда tools нет даже с Chrome. `docker-wrapper` принудительно ставит `OH_ENABLE_BROWSER=1`.
+- При `OH_CONVERSATION_RUNTIME=docker` Browser = сеть **контейнера** (`http://127.0.0.1:8314/` внутри conversation — это ibsrv в том же контейнере; OK для publish).
 
 ## MCP
 

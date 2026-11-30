@@ -45,6 +45,53 @@ def test_discover_ibsrv_sibling(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     assert result.ibsrv.path.name == "ibsrv"
 
 
+def test_run_doctor_memlock_gap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from core.publish.memlock import MemlockLimits
+
+    _clear_path(monkeypatch)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "empty-cache"))
+    monkeypatch.setenv("ONEC_EDTCLI", str(tmp_path / "missing-edtcli"))
+    _make_install(tmp_path, "8.3.27.1549", tools=("ibcmd", "ibsrv"))
+    monkeypatch.setattr(
+        "core.doctor.run.get_memlock_limits",
+        lambda: MemlockLimits(soft=8 * 1024 * 1024, hard=8 * 1024 * 1024),
+    )
+    monkeypatch.setattr("core.doctor.run.needs_cpu_affinity", lambda _=None: False)
+    result = run_doctor(search_roots=[tmp_path])
+    codes = {d.get("code") for d in result.diagnostics}
+    assert "1CD022" in codes
+    diag = next(d for d in result.diagnostics if d.get("code") == "1CD022")
+    assert diag["severity"] == "warning"
+    assert "ulimit" in (diag.get("suggestion") or "")
+
+
+def test_run_doctor_pids_gap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from core.publish.pids import PidsSnapshot
+
+    _clear_path(monkeypatch)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "empty-cache"))
+    monkeypatch.setenv("ONEC_EDTCLI", str(tmp_path / "missing-edtcli"))
+    _make_install(tmp_path, "8.3.27.1549", tools=("ibcmd", "ibsrv"))
+    monkeypatch.setattr(
+        "core.doctor.run.get_memlock_limits",
+        lambda: None,
+    )
+    monkeypatch.setattr(
+        "core.doctor.run.pids_snapshot",
+        lambda: PidsSnapshot(max=512, current=30, cpus=16),
+    )
+    result = run_doctor(search_roots=[tmp_path])
+    codes = {d.get("code") for d in result.diagnostics}
+    assert "1CD023" in codes
+    diag = next(d for d in result.diagnostics if d.get("code") == "1CD023")
+    assert diag["severity"] == "warning"
+    assert "pids" in (diag.get("suggestion") or "")
+
+
 def test_version_from_path() -> None:
     assert version_from_path(Path("/opt/1cv8/x86_64/8.3.27.1549/ibcmd")) == "8.3.27.1549"
     assert version_from_path(Path("/tmp/no-version/ibcmd")) is None

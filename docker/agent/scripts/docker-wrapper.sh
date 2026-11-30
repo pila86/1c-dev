@@ -156,6 +156,24 @@ while [[ $i -le $# ]]; do
     i=$((i + 1))
     continue
   fi
+  # Canvas often launches with OH_ENABLE_BROWSER=0 (Settings → Runtime
+  # container_browser off, or per-conversation option). Strip it; we force 1
+  # below so BrowserToolSet registers when Chrome is in the image.
+  if [[ "$a" == "-e" || "$a" == "--env" ]]; then
+    next=$((i + 1))
+    if [[ $next -le $# ]]; then
+      case "${!next}" in
+        OH_ENABLE_BROWSER | OH_ENABLE_BROWSER=*)
+          i=$((i + 2))
+          continue
+          ;;
+      esac
+    fi
+  fi
+  if [[ "$a" == -eOH_ENABLE_BROWSER=* || "$a" == --env=OH_ENABLE_BROWSER=* ]]; then
+    i=$((i + 1))
+    continue
+  fi
   # Insert mounts / network immediately before the conversation image.
   if [[ "$injected" -eq 0 && "$a" == *"$IMAGE_RE"* && "$a" != -* ]]; then
     if [[ -n "$REPO_HOST" ]]; then
@@ -192,9 +210,21 @@ while [[ $i -le $# ]]; do
     _no_proxy="${NO_PROXY:-localhost,127.0.0.1,::1,.local,host.docker.internal,bsl-ls,v8std-mcp,v8std,v8std-site,mcp,mcp-atlassian}"
     # DISPLAY for 1cv8 DESIGNER /CheckModules (Xvfb started by conversation entrypoint).
     _display="${DISPLAY:-:99}"
+    # ibsrv: Docker default RLIMIT_MEMLOCK≈8MiB → mlock core; pids.max=512 + many
+    # CPUs → thread-pool exhaust → std::terminate. Raise both; 1c-dev also pins
+    # affinity when pids headroom is tight.
+    # Chromium (BrowserToolSet): default 64MiB /dev/shm is too small → shm-size.
+    printf '[docker-wrapper] ulimit memlock=-1 pids-limit=4096 shm-size=1g\n' >&2
     out+=(
+      --ulimit "memlock=-1"
+      --pids-limit "4096"
+      --shm-size "1g"
+      -e "OH_ENABLE_BROWSER=1"
       -e "ONEC_TOOLCHAIN_BAKE=${ONEC_TOOLCHAIN_BAKE:-/opt/1c-dev-cache/1c-dev}"
       -e "DISPLAY=${_display}"
+      -e "CHROME_BIN=${CHROME_BIN:-/usr/bin/chromium}"
+      -e "PUPPETEER_EXECUTABLE_PATH=${PUPPETEER_EXECUTABLE_PATH:-/usr/bin/chromium}"
+      -e "CHROMIUM_FLAGS=${CHROMIUM_FLAGS:---no-sandbox --disable-setuid-sandbox --disable-dev-shm-usage --disable-gpu}"
       -e "MCP_LOCAL_FORWARD=${MCP_LOCAL_FORWARD:-1}"
       -e "BSLLS_MCP_PORT=${BSLLS_MCP_PORT:-18767}"
       -e "V8STD_MCP_PORT=${V8STD_MCP_PORT:-18766}"

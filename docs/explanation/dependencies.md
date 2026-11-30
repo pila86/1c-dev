@@ -109,7 +109,7 @@ Desire-list проекта: файл `.1c-dev/tools.yaml` → проверка `
 | `test.*` | платформа, `1cv8`, yaxunit в cache | `yaxunit ensure` |
 | `debug.*` | `dbgs`, клиент с debug | session/ping внутри debug API |
 | `publish` webinst | soft apache | — |
-| `publish` ibsrv | `ibsrv` в окружении платформы | — |
+| `publish` ibsrv | `ibsrv` в окружении платформы; в контейнере — `RLIMIT_MEMLOCK` ≥ 16 МиБ и достаточный `pids.max` (`--pids-limit 4096` / affinity) | — |
 | агент в Cursor/Kilocode | CLI в PATH, `init` или `ide configure` | внешние MCP — отдельно install/up |
 | v8std / bsl-ls / bsl-search | `tools install` + `services up` (+ Docker где нужно) | повторный `ide configure` |
 

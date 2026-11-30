@@ -53,8 +53,15 @@ from core.publish.constants import (
     CODE_IBCMD_MISSING,
     CODE_IBSRV_FAILED,
     CODE_IBSRV_MISSING,
+    CODE_MEMLOCK,
+    CODE_PIDS,
     CODE_PROJECT,
     CODE_WEBINST_MISSING,
+)
+from core.publish.memlock import (
+    MEMLOCK_SUGGESTION,
+    format_memlock_human,
+    try_raise_memlock,
 )
 from core.publish.paths import (
     DEFAULT_HTTP_BASE,
@@ -64,6 +71,13 @@ from core.publish.paths import (
     resolve_httpd_conf_path,
     resolve_www_dir,
     url_host_for_bind,
+)
+from core.publish.pids import (
+    PIDS_SUGGESTION,
+    format_pids_human,
+    pids_risk_without_affinity,
+    pids_snapshot,
+    resolve_ibsrv_cpu_affinity,
 )
 from core.publish.resolve import ResolvedPublishProfile, resolve_or_ensure_publish_profile
 from core.publish.result import PublishResult
@@ -555,6 +569,7 @@ def run_up(
     is_alive: IsRunningFn | None = None,
     settle_seconds: float = 0.2,
     wait_lock_seconds: float = 2.0,
+    health_seconds: float = 5.0,
 ) -> PublishResult:
     """Ensure publish backend is up idempotently."""
     started = time.perf_counter()
@@ -624,6 +639,7 @@ def run_up(
         alive=alive,
         settle_seconds=settle_seconds,
         wait_lock_seconds=wait_lock_seconds,
+        health_seconds=health_seconds,
     )
 
 
@@ -703,7 +719,9 @@ def _run_up_webinst(
                     source="publish",
                     suggestion=(
                         "Нужна установка платформы 1С с wsap24.so рядом с ibcmd "
-                        "(бинарь webinst не вызываем — он требует root)."
+                        "(бинарь webinst не вызываем — он требует root). "
+                        "В контейнере без wsap24 используйте backend=ibsrv "
+                        f"(нужны достаточный pids-limit / affinity; {PIDS_SUGGESTION})."
                     ),
                 )
             ],
@@ -823,6 +841,39 @@ def _run_up_webinst(
     )
 
 
+def _memlock_failed(
+    *,
+    started: float,
+    root: Path,
+    profile: ResolvedPublishProfile,
+    db_path: Path,
+    cfg_path: Path,
+    data_path: Path,
+    limits_human: str,
+) -> PublishResult:
+    return _failed(
+        started=started,
+        root=root,
+        profile=profile,
+        runtime_path=db_path,
+        config_path=cfg_path,
+        data_path=data_path,
+        diagnostics=[
+            error(
+                f"RLIMIT_MEMLOCK слишком мал для ibsrv ({limits_human})",
+                code=CODE_MEMLOCK,
+                source="publish",
+                suggestion=MEMLOCK_SUGGESTION,
+            )
+        ],
+    )
+
+
+def _early_crash_suggestion() -> str:
+    """Combined hint for post-start ibsrv abort (pids and/or memlock)."""
+    return f"{PIDS_SUGGESTION}; также проверьте memlock: {MEMLOCK_SUGGESTION}"
+
+
 def _run_up_ibsrv(
     *,
     started: float,
@@ -837,6 +888,7 @@ def _run_up_ibsrv(
     alive: IsRunningFn,
     settle_seconds: float,
     wait_lock_seconds: float,
+    health_seconds: float,
 ) -> PublishResult:
     pid = _alive_pid(data_path, is_alive=alive)
     if pid is not None:
@@ -849,6 +901,39 @@ def _run_up_ibsrv(
             data_path=data_path,
             running=True,
             pid=pid,
+        )
+
+    memlock_ok, memlock_limits = try_raise_memlock()
+    if not memlock_ok:
+        return _memlock_failed(
+            started=started,
+            root=root,
+            profile=profile,
+            db_path=db_path,
+            cfg_path=cfg_path,
+            data_path=data_path,
+            limits_human=format_memlock_human(memlock_limits),
+        )
+
+    snap = pids_snapshot()
+    cpu_affinity = resolve_ibsrv_cpu_affinity(snap)
+    if cpu_affinity is None and pids_risk_without_affinity(snap):
+        return _failed(
+            started=started,
+            root=root,
+            profile=profile,
+            runtime_path=db_path,
+            config_path=cfg_path,
+            data_path=data_path,
+            diagnostics=[
+                error(
+                    "cgroup pids.max слишком мал для ibsrv на всех CPU "
+                    f"({format_pids_human(snap)}; taskset недоступен)",
+                    code=CODE_PIDS,
+                    source="publish",
+                    suggestion=PIDS_SUGGESTION,
+                )
+            ],
         )
 
     discovery = discover_fn()
@@ -929,12 +1014,14 @@ def _run_up_ibsrv(
         config=cfg_path,
         data=data_path,
         run=ibsrv_run,
+        cpu_affinity=cpu_affinity,
     )
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "").strip()
         msg = "ibsrv --daemon завершился с ошибкой"
         if detail:
             msg = f"{msg}: {detail[:500]}"
+        clear_lock_pid(data_path)
         return _failed(
             started=started,
             root=root,
@@ -947,6 +1034,7 @@ def _run_up_ibsrv(
                     msg,
                     code=CODE_IBSRV_FAILED,
                     source="publish",
+                    suggestion=_early_crash_suggestion(),
                 )
             ],
         )
@@ -967,6 +1055,11 @@ def _run_up_ibsrv(
         if locked is not None and alive(locked):
             new_pid = locked
         else:
+            detail = (result.stderr or result.stdout or "").strip()
+            msg = "ibsrv не оставил живой lock.pid после старта"
+            if detail:
+                msg = f"{msg}: {detail[:500]}"
+            clear_lock_pid(data_path)
             return _failed(
                 started=started,
                 root=root,
@@ -976,12 +1069,44 @@ def _run_up_ibsrv(
                 data_path=data_path,
                 diagnostics=[
                     error(
-                        "ibsrv не оставил живой lock.pid после старта",
+                        msg,
                         code=CODE_IBSRV_FAILED,
                         source="publish",
+                        suggestion=_early_crash_suggestion(),
                     )
                 ],
             )
+
+    if health_seconds > 0:
+        health_deadline = time.monotonic() + health_seconds
+        while time.monotonic() < health_deadline:
+            if not alive(new_pid):
+                detail = (result.stderr or result.stdout or "").strip()
+                elapsed = time.perf_counter() - started
+                msg = (
+                    f"ibsrv завершился вскоре после старта "
+                    f"(pid={new_pid}, ~{elapsed:.1f} с)"
+                )
+                if detail:
+                    msg = f"{msg}: {detail[:500]}"
+                clear_lock_pid(data_path)
+                return _failed(
+                    started=started,
+                    root=root,
+                    profile=profile,
+                    runtime_path=db_path,
+                    config_path=cfg_path,
+                    data_path=data_path,
+                    diagnostics=[
+                        error(
+                            msg,
+                            code=CODE_IBSRV_FAILED,
+                            source="publish",
+                            suggestion=_early_crash_suggestion(),
+                        )
+                    ],
+                )
+            time.sleep(0.2)
 
     return _ok_snapshot(
         started=started,

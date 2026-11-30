@@ -94,6 +94,7 @@ cd existing-src
 1c-dev publish up --backend ibsrv
 1c-dev publish url
 1c-dev publish down
+# В Docker для ibsrv: --ulimit memlock=-1 и --pids-limit 4096 (или affinity taskset -c 0-1).
 
 1c-dev docs search "ТаблицаЗначений" --output json
 1c-dev docs get "Массив.Добавить" --output json
