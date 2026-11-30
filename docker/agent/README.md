@@ -103,6 +103,18 @@ curl -fsS -H "X-Session-API-Key: $(grep SESSION_API_KEY docker/agent/.env | cut 
 # VNC: localhost:5901
 ```
 
+### VNC conversation (Canvas docker runtime)
+
+`docker-wrapper` публикует `-p 127.0.0.1::5900` (пустой host-port → ephemeral). После **нового** чата:
+
+```bash
+docker ps --filter name=agent-server-conversation --format '{{.Names}} {{.Ports}}'
+docker port <container> 5900/tcp   # → 127.0.0.1:49153
+vncviewer 127.0.0.1:49153
+```
+
+Это Xvfb `:99` (`1cv8`/openbox), не headless Chrome из вкладки Browser. Пароль — `VNC_PASSWORD` в env conversation (иначе `-nopw`).
+
 ## LLM
 
 В `.env` (не коммитить ключи и корп. хосты):

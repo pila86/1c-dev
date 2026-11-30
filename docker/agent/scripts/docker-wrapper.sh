@@ -214,11 +214,14 @@ while [[ $i -le $# ]]; do
     # CPUs → thread-pool exhaust → std::terminate. Raise both; 1c-dev also pins
     # affinity when pids headroom is tight.
     # Chromium (BrowserToolSet): default 64MiB /dev/shm is too small → shm-size.
-    printf '[docker-wrapper] ulimit memlock=-1 pids-limit=4096 shm-size=1g\n' >&2
+    # x11vnc listens on :5900 inside; publish with host port 0 so dockerd
+    # assigns an ephemeral localhost port (see: docker port <ctr> 5900).
+    printf '[docker-wrapper] ulimit memlock=-1 pids-limit=4096 shm-size=1g -p 127.0.0.1::5900\n' >&2
     out+=(
       --ulimit "memlock=-1"
       --pids-limit "4096"
       --shm-size "1g"
+      -p "127.0.0.1::5900"
       -e "OH_ENABLE_BROWSER=1"
       -e "ONEC_TOOLCHAIN_BAKE=${ONEC_TOOLCHAIN_BAKE:-/opt/1c-dev-cache/1c-dev}"
       -e "DISPLAY=${_display}"
