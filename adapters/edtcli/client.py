@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from xml.etree import ElementTree
 
 from adapters.edtcli.constants import (
     CODE_EDTCLI_COLLISION,
@@ -25,6 +28,13 @@ from adapters.edtcli.constants import (
 from adapters.edtcli.discovery import EdtCliInfo, discover_edtcli
 from adapters.source.edt.constants import CONFIGURATION_MDO_REL, PROJECT_FILE_NAME
 from core.diagnostics import Diagnostic, error
+
+# EDT metadata lives under ``<project>/src/``. If the project directory itself
+# is also named ``src``, 1cedtcli CLEAN_IMPORT uses ProjectContext ``src`` and
+# silently exports Designer XML without any ``.bsl`` module texts.
+_EDT_METADATA_DIR_NAME = "src"
+_DEFAULT_EXPORT_ALIAS = "edt-project"
+_ALIAS_SAFE_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
 class EdtCliError(Exception):
@@ -189,6 +199,97 @@ def _validate_export_dir(export_dir: Path) -> None:
         )
 
 
+def _eclipse_project_name(project_dir: Path) -> str | None:
+    """Read ``<name>`` from ``.project``, or ``None`` if missing/unreadable."""
+    project_file = project_dir / PROJECT_FILE_NAME
+    if not project_file.is_file():
+        return None
+    try:
+        root = ElementTree.parse(project_file).getroot()
+    except (OSError, ElementTree.ParseError):
+        return None
+    name_el = root.find("name")
+    if name_el is None or not (name_el.text or "").strip():
+        return None
+    return name_el.text.strip()
+
+
+def _sanitize_export_alias(name: str) -> str:
+    """Filesystem-safe alias; never ``src`` (collides with EDT metadata dir)."""
+    cleaned = _ALIAS_SAFE_RE.sub("-", name.strip()).strip(".-")
+    if not cleaned or cleaned == _EDT_METADATA_DIR_NAME:
+        return _DEFAULT_EXPORT_ALIAS
+    return cleaned[:120]
+
+
+def needs_export_project_alias(project_dir: Path) -> bool:
+    """
+    True when ``1cedtcli export --project`` would bind ProjectContext to ``src``
+    while the tree also has the EDT metadata folder ``src/``.
+    """
+    resolved = project_dir.resolve()
+    return (
+        resolved.name == _EDT_METADATA_DIR_NAME
+        and (resolved / _EDT_METADATA_DIR_NAME).is_dir()
+    )
+
+
+def export_project_alias_name(project_dir: Path) -> str:
+    """Alias directory name for ``--project`` when ``needs_export_project_alias``."""
+    resolved = project_dir.resolve()
+    for candidate in (
+        _eclipse_project_name(resolved),
+        resolved.parent.name if resolved.parent != resolved else None,
+    ):
+        if candidate:
+            alias = _sanitize_export_alias(candidate)
+            if alias != _EDT_METADATA_DIR_NAME:
+                return alias
+    return _DEFAULT_EXPORT_ALIAS
+
+
+@contextmanager
+def export_project_path(project: Path) -> Iterator[Path]:
+    """
+    Path to pass as ``1cedtcli export --project``.
+
+    When the EDT root directory is named ``src`` (typical ``source.path: src``)
+    and contains the nested metadata ``src/``, yield a temporary symlink with a
+    safe name so CLI ProjectContext does not collide with the metadata folder.
+    Otherwise yield the resolved project path unchanged.
+    """
+    project_abs = project.resolve()
+    if not needs_export_project_alias(project_abs):
+        yield project_abs
+        return
+
+    alias = export_project_alias_name(project_abs)
+    with tempfile.TemporaryDirectory(prefix="1c-dev-edt-proj-") as tmp:
+        link = Path(tmp) / alias
+        try:
+            link.symlink_to(project_abs, target_is_directory=True)
+        except OSError as exc:
+            raise EdtCliError(
+                "Не удалось создать symlink-alias для EDT export "
+                f"(каталог проекта называется {_EDT_METADATA_DIR_NAME!r})",
+                code=CODE_EDTCLI_FAILED,
+                diagnostics=[
+                    error(
+                        "1cedtcli export: каталог проекта src/src даёт выгрузку "
+                        "без Module.bsl; symlink-alias не создан: "
+                        f"{exc}",
+                        code=CODE_EDTCLI_FAILED,
+                        source="edt",
+                        suggestion=(
+                            "Переименуйте корень EDT-проекта (не src) или "
+                            "разрешите symlink для процесса 1c-dev"
+                        ),
+                    )
+                ],
+            ) from exc
+        yield link
+
+
 def export_configuration(
     edtcli: Path,
     *,
@@ -203,14 +304,16 @@ def export_configuration(
 
     Always uses a fresh ``-data`` workspace (tmpdir unless ``workspace`` is set).
     Premature EOF on stderr with exit 0 + non-empty Configuration.xml is OK (ADR-032).
+
+    If ``project`` is a directory named ``src`` with nested ``src/``, ``--project``
+    is pointed at a temporary symlink alias (avoids silent loss of ``.bsl``).
     """
-    project_abs = project.resolve()
     export_abs = configuration_files.resolve()
     export_abs.mkdir(parents=True, exist_ok=True)
 
     runner = run or (lambda argv: default_run(argv, timeout=timeout))
 
-    def _invoke(ws: Path) -> EdtCliRunResult:
+    def _invoke(ws: Path, project_arg: Path) -> EdtCliRunResult:
         argv = [
             str(edtcli),
             "-data",
@@ -220,18 +323,19 @@ def export_configuration(
             "-command",
             "export",
             "--project",
-            str(project_abs),
+            str(project_arg),
             "--configuration-files",
             str(export_abs),
         ]
         return runner(argv)
 
-    if workspace is not None:
-        workspace.mkdir(parents=True, exist_ok=True)
-        result = _invoke(workspace.resolve())
-    else:
-        with tempfile.TemporaryDirectory(prefix="1c-dev-edt-ws-") as tmp:
-            result = _invoke(Path(tmp))
+    with export_project_path(project) as project_arg:
+        if workspace is not None:
+            workspace.mkdir(parents=True, exist_ok=True)
+            result = _invoke(workspace.resolve(), project_arg)
+        else:
+            with tempfile.TemporaryDirectory(prefix="1c-dev-edt-ws-") as tmp:
+                result = _invoke(Path(tmp), project_arg)
 
     if result.returncode == 204:
         raise EdtCliError(

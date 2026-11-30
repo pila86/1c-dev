@@ -16,8 +16,10 @@ from adapters.edtcli import (
     EdtCliInfo,
     EdtCliRunResult,
     export_configuration,
+    export_project_alias_name,
     import_configuration,
     is_edt_version_supported,
+    needs_export_project_alias,
     prepare_export_dir,
     require_edtcli,
     version_tuple,
@@ -62,6 +64,50 @@ def test_prepare_export_dir_recreates(tmp_path: Path) -> None:
     assert not stale.exists()
 
 
+def _write_ok_configuration_xml(out: Path) -> None:
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "Configuration.xml").write_text(
+        '<?xml version="1.0"?>\n<MetaDataObject>\n'
+        "<ChildObjects><Catalog>Products</Catalog></ChildObjects>\n"
+        "</MetaDataObject>\n",
+        encoding="utf-8",
+    )
+
+
+def test_needs_export_project_alias_only_for_src_with_nested_src(
+    tmp_path: Path,
+) -> None:
+    plain = tmp_path / "proj"
+    plain.mkdir()
+    (plain / "src").mkdir()
+    assert needs_export_project_alias(plain) is False
+
+    named_src = tmp_path / "src"
+    named_src.mkdir()
+    assert needs_export_project_alias(named_src) is False
+
+    collision = tmp_path / "root" / "src"
+    collision.mkdir(parents=True)
+    (collision / "src").mkdir()
+    assert needs_export_project_alias(collision) is True
+
+
+def test_export_project_alias_name_prefers_eclipse_project_name(
+    tmp_path: Path,
+) -> None:
+    project = tmp_path / "src"
+    project.mkdir()
+    (project / "src").mkdir()
+    (project / PROJECT_FILE_NAME).write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        "<projectDescription>\n"
+        "\t<name>cib</name>\n"
+        "</projectDescription>\n",
+        encoding="utf-8",
+    )
+    assert export_project_alias_name(project) == "cib"
+
+
 def test_export_configuration_ok(tmp_path: Path) -> None:
     edtcli = tmp_path / "1cedtcli"
     edtcli.write_text("", encoding="utf-8")
@@ -72,14 +118,7 @@ def test_export_configuration_ok(tmp_path: Path) -> None:
 
     def run(argv: list[str]) -> EdtCliRunResult:
         captured.append(argv)
-        out = Path(argv[argv.index("--configuration-files") + 1])
-        out.mkdir(parents=True, exist_ok=True)
-        (out / "Configuration.xml").write_text(
-            '<?xml version="1.0"?>\n<MetaDataObject>\n'
-            "<ChildObjects><Catalog>Products</Catalog></ChildObjects>\n"
-            "</MetaDataObject>\n",
-            encoding="utf-8",
-        )
+        _write_ok_configuration_xml(Path(argv[argv.index("--configuration-files") + 1]))
         return EdtCliRunResult(returncode=0, stdout="ok", stderr="", argv=argv)
 
     result = export_configuration(
@@ -94,6 +133,45 @@ def test_export_configuration_ok(tmp_path: Path) -> None:
     assert captured[0][0] == str(edtcli)
     assert "-command" in captured[0]
     assert "export" in captured[0]
+    assert Path(captured[0][captured[0].index("--project") + 1]) == project.resolve()
+    assert (export_dir / "Configuration.xml").is_file()
+
+
+def test_export_configuration_aliases_src_project_dir(tmp_path: Path) -> None:
+    """source.path: src + nested src/ → --project via symlink alias (not …/src)."""
+    edtcli = tmp_path / "1cedtcli"
+    edtcli.write_text("", encoding="utf-8")
+    project = tmp_path / "repo" / "src"
+    project.mkdir(parents=True)
+    (project / "src").mkdir()
+    (project / PROJECT_FILE_NAME).write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        "<projectDescription>\n"
+        "\t<name>cib</name>\n"
+        "</projectDescription>\n",
+        encoding="utf-8",
+    )
+    export_dir = tmp_path / "out"
+    captured: list[list[str]] = []
+
+    def run(argv: list[str]) -> EdtCliRunResult:
+        captured.append(argv)
+        project_arg = Path(argv[argv.index("--project") + 1])
+        assert project_arg.name == "cib"
+        assert project_arg.is_symlink()
+        assert project_arg.resolve() == project.resolve()
+        _write_ok_configuration_xml(Path(argv[argv.index("--configuration-files") + 1]))
+        return EdtCliRunResult(returncode=0, stdout="ok", stderr="", argv=argv)
+
+    result = export_configuration(
+        edtcli,
+        project=project,
+        configuration_files=export_dir,
+        workspace=tmp_path / "ws",
+        run=run,
+    )
+    assert result.returncode == 0
+    assert len(captured) == 1
     assert (export_dir / "Configuration.xml").is_file()
 
 
