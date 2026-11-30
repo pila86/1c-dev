@@ -31,7 +31,7 @@ docker compose -f docker/agent/compose.yml --env-file docker/agent/.env up -d
 Открой **http://127.0.0.1:3000/canvas**, выбери **agent profile** = slug проекта, новый чат.
 
 Данные Canvas — `/home/openhands/.openhands` (путь одинаковый на хосте и в контейнере).  
-`openhands-init` на каждом `up`: chown data/toolchain; на проектах — **restore owner** `OH_HOST_UID`/`OH_HOST_GID` (чтобы host `git` не ловил dubious ownership), затем **POSIX ACL** `u:10001:rwX`.  
+`openhands-init` на каждом `up`: chown data/toolchain; на проектах — **restore owner** `OH_HOST_UID`/`OH_HOST_GID` (чтобы host `git` не ловил dubious ownership), затем **POSIX ACL** `u:10001:rwX` и `u:OH_HOST_UID:rwX` (default+access — агент пишет в ваши файлы, вы читаете файлы агента).  
 Conversation entrypoint **не** делает `chown` на `/workspace`.  
 Точечно без перезапуска стека: `./docker/agent/scripts/grant-workspace-acl.sh`.  
 Сброс:  
@@ -153,7 +153,7 @@ docker build -t 1c-agent-oh:8.5.1-edt2026.2 \
 | `OH_WORKSPACES_ROOT` | корень host-checkout’ов |
 | `OH_DEFAULT_PROJECT` | slug для profile `default` |
 | `OH_PROJECT_SLUGS` | опц. allowlist профилей |
-| `OH_HOST_UID` / `OH_HOST_GID` | владелец checkout на хосте (`id -u` / `id -g`) |
+| `OH_HOST_UID` / `OH_HOST_GID` | владелец checkout + ACL на хосте (`id -u` / `id -g`) |
 | `OH_AGENT_HOST_DIR` | abs path `docker/agent` для bind entrypoint/scripts |
 | `OH_COMPOSE_NETWORK` | сеть стека для conversation |
 | `LLM_*` | сид provider + profile |

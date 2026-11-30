@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Allow conversation uid 10001 (openhands) to write host checkouts via POSIX ACL.
+# Bidirectional POSIX ACL on host checkouts:
+#   - conversation uid 10001 (openhands) can write developer-owned trees
+#   - OH_HOST_UID can read/write files the agent creates (still owned by 10001)
 # Optionally restores OH_HOST_UID ownership first (fixes dubious ownership / nobody).
 #
 # Normally openhands-init does the same on every `compose up`.
@@ -53,8 +55,17 @@ grant_one() {
   # Some trees have root-owned / immutable bits — best-effort.
   setfacl -R -m "u:${uid}:rwX" "$target" || true
   setfacl -R -d -m "u:${uid}:rwX" "$target" || true
+  if [[ -n "$host_uid" ]]; then
+    echo "[acl] grant u:${host_uid}:rwX (default+access) on $target"
+    setfacl -R -m "u:${host_uid}:rwX" "$target" || true
+    setfacl -R -d -m "u:${host_uid}:rwX" "$target" || true
+  fi
   docker run --rm --user "${uid}:${uid}" -v "$target:/workspace" alpine:3.20 \
     sh -c 'touch /workspace/.oh-acl-ok && rm /workspace/.oh-acl-ok && echo OK'
+  if [[ -n "$host_uid" ]]; then
+    docker run --rm --user "${host_uid}:${host_gid}" -v "$target:/workspace" alpine:3.20 \
+      sh -c 'touch /workspace/.oh-host-acl-ok && rm /workspace/.oh-host-acl-ok && echo OK'
+  fi
 }
 
 if [[ $# -ge 1 ]]; then

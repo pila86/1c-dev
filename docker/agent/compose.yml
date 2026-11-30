@@ -17,8 +17,8 @@ name: 1c-agent
 
 services:
   # Ensure Canvas data + toolchain volumes writable by uid 10001 (no manual chown).
-  # Also POSIX ACL on OH_WORKSPACES_ROOT projects so conversation uid can write
-  # without chown'ing the developer's checkouts.
+  # Also POSIX ACL on OH_WORKSPACES_ROOT projects: conversation uid + OH_HOST_UID
+  # (default ACL) so both can read/write without chown'ing checkouts to 10001.
   # OPENHANDS_DATA_DIR / OH_WORKSPACES_ROOT paths on host MUST equal paths in container.
   openhands-init:
     image: ${OH_INIT_IMAGE:-alpine:3.20}
@@ -48,7 +48,8 @@ services:
         echo "tools share ok: $(ls -lad /share)"
 
         # Host checkouts: restore developer ownership (if configured), then ACL for
-        # conversation uid. Never leave trees owned by 10001/nobody — breaks host git.
+        # conversation uid AND host uid (so OH-created files stay readable on host).
+        # Never leave trees owned by 10001/nobody — breaks host git.
         uid="$${OH_WORKSPACE_UID:-10001}"
         host_uid="$${OH_HOST_UID:-}"
         host_gid="$${OH_HOST_GID:-$${OH_HOST_UID:-}}"
@@ -83,10 +84,22 @@ services:
             echo "workspace ACL u:$${uid}:rwX on $$d"
             setfacl -R -m "u:$${uid}:rwX" "$$d" || true
             setfacl -R -d -m "u:$${uid}:rwX" "$$d" || true
+            if [ -n "$$host_uid" ]; then
+              echo "workspace ACL u:$${host_uid}:rwX on $$d"
+              setfacl -R -m "u:$${host_uid}:rwX" "$$d" || true
+              setfacl -R -d -m "u:$${host_uid}:rwX" "$$d" || true
+            fi
             if su-exec "$${uid}:$${uid}" sh -c "touch '$$d/.oh-acl-ok' && rm -f '$$d/.oh-acl-ok'"; then
-              echo "workspace ACL probe ok: $$d"
+              echo "workspace ACL probe ok (agent): $$d"
             else
               echo "workspace ACL probe WARN: $$d (setfacl applied; touch as $${uid} failed)"
+            fi
+            if [ -n "$$host_uid" ]; then
+              if su-exec "$${host_uid}:$${host_gid}" sh -c "touch '$$d/.oh-host-acl-ok' && rm -f '$$d/.oh-host-acl-ok'"; then
+                echo "workspace ACL probe ok (host): $$d"
+              else
+                echo "workspace ACL probe WARN: $$d (touch as $${host_uid} failed)"
+              fi
             fi
           done
         fi
