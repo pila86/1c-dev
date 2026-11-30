@@ -87,6 +87,8 @@ compose up
 
 В conversation `mcp-local-forward.py` слушает `127.0.0.1:1876x` и проксирует на sibling по DNS — те же URL, что в Settings (`http://127.0.0.1:…/mcp`), работают и для Canvas Test, и в чате.
 
+**Plan / child-conversation в Canvas** при `OH_CONVERSATION_RUNTIME=docker` сейчас ломается upstream: *Conversation runtime rejected the request* ([OpenHands#6163](https://github.com/OpenHands/software-agent-sdk/issues/6163)). Ждём фикса; обход — планировать текстом в обычном чате.
+
 Отладка **без** Canvas (всё видно в compose):
 
 ```bash
