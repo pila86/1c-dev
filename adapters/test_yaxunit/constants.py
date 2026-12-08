@@ -5,7 +5,7 @@ from __future__ import annotations
 # Runner-extension name as shipped in YaXUnit .cfe (case-insensitive match).
 RUNNER_EXTENSION_NAME = "YAXUNIT"
 
-DEFAULT_TIMEOUT_SEC = 120.0
+DEFAULT_TIMEOUT_SEC = 300.0
 DEFAULT_DETAILS_LIMIT = 2000
 DEFAULT_LOG_LEVEL = "debug"
 

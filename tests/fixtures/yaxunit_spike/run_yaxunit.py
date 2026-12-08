@@ -107,7 +107,7 @@ def main() -> int:
     ap.add_argument("--ib", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--filter", default="{}", help="JSON для config.filter")
-    ap.add_argument("--timeout", type=int, default=120)
+    ap.add_argument("--timeout", type=int, default=300)
     args = ap.parse_args()
 
     rc = run(args.ib, args.out, json.loads(args.filter), args.timeout)

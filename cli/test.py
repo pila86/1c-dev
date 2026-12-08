@@ -8,6 +8,7 @@ from typing import Annotated, Any
 
 import typer
 
+from adapters.test_yaxunit.constants import DEFAULT_TIMEOUT_SEC
 from cli.options import ConfigOption, RuntimeOption
 from cli.output import OutputFormat, OutputOption, resolve_output
 from core.test import (
@@ -242,6 +243,16 @@ def run_command(
             ),
         ),
     ] = [],
+    timeout: Annotated[
+        float,
+        typer.Option(
+            "--timeout",
+            help=(
+                "Секунды ожидания завершения RunUnitTests "
+                f"(дефолт {DEFAULT_TIMEOUT_SEC:g})."
+            ),
+        ),
+    ] = DEFAULT_TIMEOUT_SEC,
     output: OutputOption = None,
 ) -> None:
     """Прогнать тесты (run) или один тест (runOne). Не вызывает build."""
@@ -252,6 +263,7 @@ def run_command(
             config_id=config,
             runtime_id=runtime,
             suite_id=suite,
+            timeout=timeout,
             skip_runner_ensure=no_runner_ensure,
             debug=debug,
             debugger_url=debugger_url,
@@ -263,6 +275,7 @@ def run_command(
             config_id=config,
             runtime_id=runtime,
             suite_id=suite,
+            timeout=timeout,
             skip_runner_ensure=no_runner_ensure,
             debug=debug,
             debugger_url=debugger_url,
