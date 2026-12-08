@@ -91,6 +91,7 @@ from core.test import (
     run_tests,
     wait_tests,
 )
+from adapters.test_yaxunit.constants import DEFAULT_TIMEOUT_SEC as DEFAULT_TEST_RUN_TIMEOUT_SEC
 from core.test.constants import DEFAULT_WAIT_TIMEOUT_SEC as DEFAULT_TEST_WAIT_TIMEOUT_SEC
 from mcp_server._path import resolve_path
 
@@ -1343,7 +1344,9 @@ def register_tools(server: FastMCP) -> None:
             "With debug=true: non-blocking (status=running + pid); optional "
             "breakpoints like 'path/to.bsl:line'; then debug.wait for stops "
             "and test.wait for jUnit. breakpoints requires debug=true. "
-            "Needs live DISPLAY (no xvfb) when debug=true."
+            "Needs live DISPLAY (no xvfb) when debug=true. "
+            "Optional timeout overrides RunUnitTests wall-clock limit "
+            f"(default {DEFAULT_TEST_RUN_TIMEOUT_SEC:g}s)."
             + _CONFIG_RUNTIME
             + _TEST_SUITE
             + _PATH_SCOPE
@@ -1359,12 +1362,14 @@ def register_tools(server: FastMCP) -> None:
         debug: bool = False,
         debugger_url: str | None = None,
         breakpoints: list[str] | None = None,
+        timeout: float = DEFAULT_TEST_RUN_TIMEOUT_SEC,
     ) -> dict[str, Any]:
         result = run_tests(
             resolve_path(path),
             config_id=config_id,
             runtime_id=runtime_id,
             suite_id=suite,
+            timeout=timeout,
             skip_runner_ensure=no_runner_ensure,
             debug=debug,
             debugger_url=debugger_url,
@@ -1380,7 +1385,9 @@ def register_tools(server: FastMCP) -> None:
             "Pass suite when the module name is ambiguous across extensions. "
             "Implicit ensure loads YAXUNIT from toolchain cache unless "
             "no_runner_ensure=true. "
-            "debug=true / breakpoints / debugger_url — same as test.run (#147)."
+            "debug=true / breakpoints / debugger_url — same as test.run (#147). "
+            "Optional timeout overrides RunUnitTests wall-clock limit "
+            f"(default {DEFAULT_TEST_RUN_TIMEOUT_SEC:g}s)."
             + _CONFIG_RUNTIME
             + _TEST_SUITE
             + _PATH_SCOPE
@@ -1397,6 +1404,7 @@ def register_tools(server: FastMCP) -> None:
         debug: bool = False,
         debugger_url: str | None = None,
         breakpoints: list[str] | None = None,
+        timeout: float = DEFAULT_TEST_RUN_TIMEOUT_SEC,
     ) -> dict[str, Any]:
         result = run_one_test(
             name,
@@ -1404,6 +1412,7 @@ def register_tools(server: FastMCP) -> None:
             config_id=config_id,
             runtime_id=runtime_id,
             suite_id=suite,
+            timeout=timeout,
             skip_runner_ensure=no_runner_ensure,
             debug=debug,
             debugger_url=debugger_url,
