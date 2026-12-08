@@ -243,6 +243,13 @@ def _validate_v2_invariants(
                 config_ids.append(conf_id)
         if conf.get("default") is True:
             default_configs += 1
+        if "safeMode" in conf and conf.get("type") != "extension":
+            diags.append(
+                _invariant_error(
+                    f"configurations[{idx}].safeMode: допустим только при "
+                    f"type: extension (сейчас type={conf.get('type')!r})"
+                )
+            )
         diags.extend(_validate_configuration_tests(idx, conf))
         diags.extend(_validate_configuration_source_paths(idx, conf, root=root))
 

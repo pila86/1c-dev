@@ -232,6 +232,79 @@ def test_update_extension_properties_failure(tmp_path: Path) -> None:
     assert exc.value.step == "extension-update"
 
 
+def test_build_with_ibcmd_nested_safe_mode_argv(tmp_path: Path) -> None:
+    from adapters.platform_ibcmd import build_with_ibcmd
+
+    ibcmd = tmp_path / "ibcmd"
+    ibcmd.write_text("", encoding="utf-8")
+    db_path = tmp_path / "ib"
+    data_path = tmp_path / "data"
+    source = tmp_path / "src"
+    source.mkdir()
+    ext = tmp_path / "ext"
+    ext.mkdir()
+    captured: list[list[str]] = []
+
+    def run(argv: list[str]) -> IbcmdRunResult:
+        captured.append(argv)
+        return _ok_run(argv)
+
+    steps = build_with_ibcmd(
+        ibcmd,
+        db_path=db_path,
+        data_path=data_path,
+        source_dir=source,
+        extensions=[("CustomExt", ext, "xml", False), ("LockedExt", ext, "xml", True)],
+        run=run,
+    )
+    assert steps == [
+        "create",
+        "import",
+        "apply",
+        "import:CustomExt",
+        "apply:CustomExt",
+        "safe-mode:CustomExt",
+        "import:LockedExt",
+        "apply:LockedExt",
+        "safe-mode-on:LockedExt",
+    ]
+    updates = [a for a in captured if a[:3] == [str(ibcmd), "extension", "update"]]
+    assert len(updates) == 2
+    assert "--name=CustomExt" in updates[0] and "--safe-mode=no" in updates[0]
+    assert "--name=LockedExt" in updates[1] and "--safe-mode=yes" in updates[1]
+
+
+def test_build_with_ibcmd_primary_safe_mode_argv(tmp_path: Path) -> None:
+    from adapters.platform_ibcmd import build_with_ibcmd
+
+    ibcmd = tmp_path / "ibcmd"
+    ibcmd.write_text("", encoding="utf-8")
+    source = tmp_path / "src"
+    source.mkdir()
+    captured: list[list[str]] = []
+
+    def run(argv: list[str]) -> IbcmdRunResult:
+        captured.append(argv)
+        return _ok_run(argv)
+
+    steps = build_with_ibcmd(
+        ibcmd,
+        db_path=tmp_path / "ib",
+        data_path=tmp_path / "data",
+        source_dir=source,
+        primary_extension="MyExt",
+        primary_safe_mode=False,
+        run=run,
+    )
+    assert "import:MyExt" in steps
+    assert "apply:MyExt" in steps
+    assert "safe-mode:MyExt" in steps
+    updates = [a for a in captured if a[:3] == [str(ibcmd), "extension", "update"]]
+    assert len(updates) == 1
+    assert "--name=MyExt" in updates[0]
+    assert "--safe-mode=no" in updates[0]
+
+
 def test_load_cf_with_ibcmd_extension_argv(tmp_path: Path) -> None:
     from adapters.platform_ibcmd import load_cf_with_ibcmd
 

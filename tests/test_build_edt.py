@@ -136,10 +136,19 @@ def test_run_build_edt_mock(tmp_path: Path) -> None:
         source_dir: Path,
         cf_path: Path | None = None,
         primary_extension: str | None = None,
+        primary_safe_mode: bool = False,
         extensions: list | None = None,
         run=None,
     ) -> list[str]:
-        del db_path, data_path, cf_path, primary_extension, extensions, run
+        del (
+            db_path,
+            data_path,
+            cf_path,
+            primary_extension,
+            primary_safe_mode,
+            extensions,
+            run,
+        )
         captured_source.append(source_dir)
         return ["create", "import", "apply"]
 
@@ -316,16 +325,25 @@ def test_run_build_config_edt_extension_edt_mock(tmp_path: Path) -> None:
         source_dir: Path,
         cf_path: Path | None = None,
         primary_extension: str | None = None,
+        primary_safe_mode: bool = False,
         extensions: list | None = None,
         run=None,
     ) -> list[str]:
-        del db_path, data_path, source_dir, cf_path, primary_extension, run
+        del db_path, data_path, source_dir, cf_path, primary_extension, primary_safe_mode, run
         assert extensions is not None and len(extensions) == 1
-        name, path, kind = extensions[0]
+        name, path, kind, safe_mode = extensions[0]
         assert name == "CustomExt"
         assert kind == "xml"
+        assert safe_mode is False
         captured_ext.append(path)
-        return ["create", "import", "apply", "import:CustomExt", "apply:CustomExt"]
+        return [
+            "create",
+            "import",
+            "apply",
+            "import:CustomExt",
+            "apply:CustomExt",
+            "safe-mode:CustomExt",
+        ]
 
     result = run_build(
         target,
@@ -345,6 +363,7 @@ def test_run_build_config_edt_extension_edt_mock(tmp_path: Path) -> None:
         "apply",
         "import:CustomExt",
         "apply:CustomExt",
+        "safe-mode:CustomExt",
     ]
     ext_export = target / HOME_EXPORT_DIR_NAME / "main" / "ext" / "custom"
     assert ext_export.is_dir()
@@ -378,15 +397,24 @@ def test_run_build_config_edt_extension_xml_mock(tmp_path: Path) -> None:
         source_dir: Path,
         cf_path: Path | None = None,
         primary_extension: str | None = None,
+        primary_safe_mode: bool = False,
         extensions: list | None = None,
         run=None,
     ) -> list[str]:
-        del db_path, data_path, source_dir, cf_path, primary_extension, run
+        del db_path, data_path, source_dir, cf_path, primary_extension, primary_safe_mode, run
         assert extensions is not None and len(extensions) == 1
-        name, path, kind = extensions[0]
+        name, path, kind, safe_mode = extensions[0]
         assert name == "CustomExt" and kind == "xml"
+        assert safe_mode is False
         captured_ext.append(path)
-        return ["create", "import", "apply", "import:CustomExt", "apply:CustomExt"]
+        return [
+            "create",
+            "import",
+            "apply",
+            "import:CustomExt",
+            "apply:CustomExt",
+            "safe-mode:CustomExt",
+        ]
 
     result = run_build(
         target,
@@ -405,6 +433,7 @@ def test_run_build_config_edt_extension_xml_mock(tmp_path: Path) -> None:
         "apply",
         "import:CustomExt",
         "apply:CustomExt",
+        "safe-mode:CustomExt",
     ]
     assert "edt-export:CustomExt" not in result.steps
     assert captured_ext == [ext_dir.resolve()]
@@ -432,15 +461,24 @@ def test_run_build_config_xml_extension_edt_mock(tmp_path: Path) -> None:
         source_dir: Path,
         cf_path: Path | None = None,
         primary_extension: str | None = None,
+        primary_safe_mode: bool = False,
         extensions: list | None = None,
         run=None,
     ) -> list[str]:
-        del db_path, data_path, source_dir, cf_path, primary_extension, run
+        del db_path, data_path, source_dir, cf_path, primary_extension, primary_safe_mode, run
         assert extensions is not None and len(extensions) == 1
-        name, path, kind = extensions[0]
+        name, path, kind, safe_mode = extensions[0]
         assert name == "CustomExt" and kind == "xml"
+        assert safe_mode is False
         captured_ext.append(path)
-        return ["create", "import", "apply", "import:CustomExt", "apply:CustomExt"]
+        return [
+            "create",
+            "import",
+            "apply",
+            "import:CustomExt",
+            "apply:CustomExt",
+            "safe-mode:CustomExt",
+        ]
 
     result = run_build(
         target,
@@ -459,6 +497,7 @@ def test_run_build_config_xml_extension_edt_mock(tmp_path: Path) -> None:
         "apply",
         "import:CustomExt",
         "apply:CustomExt",
+        "safe-mode:CustomExt",
     ]
     ext_export = target / HOME_EXPORT_DIR_NAME / "main" / "ext" / "custom"
     assert (ext_export / "Configuration.xml").is_file()

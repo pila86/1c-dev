@@ -168,8 +168,10 @@ configurations:
   (`start_new_session` / `killpg`);
 - detach `--debug`: state `.1c-dev/test/run.meta.json`; завершение — `test.wait`.
 
-Подготовка ИБ (import/apply пользовательских конфигурации и extension) — зона `build` (M4);
-runner-extension и safe-mode — pre-flight `ensure` (§7a).
+Подготовка ИБ (import/apply пользовательских конфигурации и extension) — зона `build` (M4).
+Safe-mode **проектных** extensions (включая `purpose: tests`) — зона `build` по
+`extensions[].safeMode` (default off; ADR-023). Runner-extension `YAXUNIT` и
+идемпотентный safety net safe-mode для `purpose: tests` — pre-flight `ensure` (§7a).
 
 ### 7a. Runner-extension YAXUNIT: cache + `ensure`
 
@@ -183,11 +185,13 @@ runner-extension и safe-mode — pre-flight `ensure` (§7a).
   3. `YAXUNIT` отсутствует в ИБ или fingerprint (sha256 `.cfe`) не совпадает с записанным в
      `.1c-dev/test/runner-yaxunit.json` → `ibcmd config load --extension=YAXUNIT` + `apply`;
   4. `ibcmd extension update --safe-mode=no --unsafe-action-protection=no` для `YAXUNIT` и **всех**
-     `extensions[]` выбранной configuration с `purpose: tests` (идемпотентно).
+     `extensions[]` выбранной configuration с `purpose: tests` (идемпотентно; после
+     `build` с default `safeMode` обычно no-op для test-extensions).
 - Результат попадает в JSON как `runnerEnsure: {status, cfePath, pin, steps[]}`.
 - `--no-runner-ensure` — прогон «ИБ уже подготовлена».
 - `ensure` не меняет `project.yaml`, не пишет в `src/` и не заменяет `build`; параллельный
   запуск с `build` на одной file IB не поддерживается (§5).
+- `YAXUNIT` не объявляется в `extensions[]` и не загружается `build` — только cache/`ensure`.
 
 ### 8. Test Result JSON и exit codes
 

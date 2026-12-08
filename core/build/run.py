@@ -31,24 +31,33 @@ from core.project.resolve import resolve_config_runtime
 BuildFn = Callable[..., list[str]]
 EdtDiscoverFn = Callable[[], EdtCliInfo]
 
+# name, abs_path, kind, staging_id, safe_mode
+_NestedExt = tuple[str, Path, str, str, bool]
+
+
+def _safe_mode_flag(obj: dict[str, object]) -> bool:
+    """True only when manifest explicitly sets ``safeMode: true``."""
+    return obj.get("safeMode") is True
+
 
 def _nested_extensions(
     configuration: dict[str, object],
     *,
     root: Path,
-) -> tuple[list[tuple[str, Path, str, str]], list[Diagnostic]]:
+) -> tuple[list[_NestedExt], list[Diagnostic]]:
     """
     Collect nested extensions[] for build.
 
-    Returns (extensions as (name, abs_path, kind, staging_id), diagnostics on error).
+    Returns (extensions as (name, abs_path, kind, staging_id, safe_mode), diagnostics).
     kind is \"xml\" / \"edt\" (directory) or \"cfe\" (file).
     staging_id is extensions[].id (fallback: name) for EDT export path.
+    safe_mode defaults to False (build turns platform protection off).
     """
     raw = configuration.get("extensions")
     if not isinstance(raw, list) or not raw:
         return [], []
 
-    result: list[tuple[str, Path, str, str]] = []
+    result: list[_NestedExt] = []
     for item in raw:
         if not isinstance(item, dict):
             continue
@@ -115,7 +124,7 @@ def _nested_extensions(
             ]
         raw_id = item.get("id")
         staging_id = raw_id if isinstance(raw_id, str) and raw_id else name
-        result.append((name, ext_path, str(fmt), staging_id))
+        result.append((name, ext_path, str(fmt), staging_id, _safe_mode_flag(item)))
     return result, []
 
 
@@ -135,6 +144,13 @@ def _primary_extension_name(
     if isinstance(cid, str) and cid:
         return cid
     return None
+
+
+def _primary_safe_mode(configuration: dict[str, object]) -> bool:
+    """Manifest safeMode for standalone type=extension (default off)."""
+    if configuration.get("type") != "extension":
+        return False
+    return _safe_mode_flag(configuration)
 
 
 def run_build(
@@ -270,6 +286,7 @@ def run_build(
         )
 
     primary_extension = _primary_extension_name(data, target.configuration)
+    primary_safe_mode = _primary_safe_mode(target.configuration)
     nested, ext_diags = _nested_extensions(target.configuration, root=root)
     if ext_diags:
         return BuildResult(
@@ -312,10 +329,10 @@ def run_build(
 
     # EDT nested extensions after main export so config prepare_export_dir
     # does not wipe ``export/<id>/ext/``.
-    extensions: list[tuple[str, Path, str]] = []
-    for name, ext_path, kind, staging_id in nested:
+    extensions: list[tuple[str, Path, str, bool]] = []
+    for name, ext_path, kind, staging_id, safe_mode in nested:
         if kind != "edt":
-            extensions.append((name, ext_path, kind))
+            extensions.append((name, ext_path, kind, safe_mode))
             continue
         try:
             exported, ext_steps, _ = export_edt_to_xml(
@@ -344,7 +361,7 @@ def run_build(
                 ],
             )
         steps_prefix.extend(ext_steps)
-        extensions.append((name, exported, "xml"))
+        extensions.append((name, exported, "xml", safe_mode))
 
     discovery = (discover or discover_environment)()
     ibcmd_info = discovery.ibcmd
@@ -383,6 +400,7 @@ def run_build(
                 source_dir=source_dir,
                 cf_path=cf_path,
                 primary_extension=primary_extension,
+                primary_safe_mode=primary_safe_mode,
                 extensions=extensions,
                 run=run,
             )
@@ -394,6 +412,7 @@ def run_build(
                 source_dir=source_dir,
                 cf_path=cf_path,
                 primary_extension=primary_extension,
+                primary_safe_mode=primary_safe_mode,
                 extensions=extensions,
                 run=run,
             )
@@ -405,7 +424,7 @@ def run_build(
                 source="platform",
             )
         ]
-        if any(kind == "cfe" for _, _, kind in extensions):
+        if any(kind == "cfe" for _, _, kind, _ in extensions):
             # Enrich first error with .cfe-specific suggestion when missing.
             for diag in diags:
                 if diag.get("severity") == "error" and not diag.get("suggestion"):

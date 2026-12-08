@@ -44,6 +44,20 @@ def infobase_exists(db_path: Path) -> bool:
     return (db_path / IB_MARKER).is_file()
 
 
+def _extension_safe_mode_step(name: str, *, safe_mode: bool) -> str:
+    return f"safe-mode-on:{name}" if safe_mode else f"safe-mode:{name}"
+
+
+def _parse_nested_extension(item: tuple[object, ...]) -> tuple[str, Path, str, bool]:
+    """Normalize nested extension tuple → (name, path, kind, safe_mode)."""
+    name = str(item[0])
+    path = item[1]
+    assert isinstance(path, Path)
+    kind = str(item[2]) if len(item) >= 3 else "xml"
+    safe_mode = bool(item[3]) if len(item) >= 4 else False
+    return name, path, kind, safe_mode
+
+
 def build_with_ibcmd(
     ibcmd: Path,
     *,
@@ -52,16 +66,25 @@ def build_with_ibcmd(
     source_dir: Path,
     cf_path: Path | None = None,
     primary_extension: str | None = None,
-    extensions: list[tuple[str, Path]] | list[tuple[str, Path, str]] | None = None,
+    primary_safe_mode: bool = False,
+    extensions: (
+        list[tuple[str, Path]]
+        | list[tuple[str, Path, str]]
+        | list[tuple[str, Path, str, bool]]
+        | None
+    ) = None,
     run: RunFn | None = None,
 ) -> list[str]:
     """
     Create (if needed) → import XML → apply; then each nested extension; optionally save .cf.
 
     primary_extension: when set, the main source is an extension (standalone project).
-    extensions: nested (ibcmd_name, path[, kind]) loaded after the main configuration.
+    primary_safe_mode: platform safe-mode for primary_extension (default off).
+    extensions: nested (ibcmd_name, path[, kind[, safe_mode]]) after the main configuration.
       kind defaults to \"xml\"; \"cfe\" uses config load --extension (#95).
-    Returns list of completed step names: create?, import|import:Name, apply|apply:Name, …, save?.
+      safe_mode defaults to False (``extension update --safe-mode=no``).
+    Returns list of completed step names: create?, import|import:Name, apply|apply:Name,
+    safe-mode|safe-mode-on:Name, …, save?.
     """
     steps: list[str] = []
     db_path.mkdir(parents=True, exist_ok=True)
@@ -90,12 +113,22 @@ def build_with_ibcmd(
     )
     steps.append(f"apply:{primary_extension}" if primary_extension else "apply")
 
+    if primary_extension:
+        update_extension_properties(
+            ibcmd,
+            db_path=db_path,
+            data_path=data_path,
+            name=primary_extension,
+            safe_mode=primary_safe_mode,
+            unsafe_action_protection=primary_safe_mode,
+            run=run,
+        )
+        steps.append(
+            _extension_safe_mode_step(primary_extension, safe_mode=primary_safe_mode)
+        )
+
     for item in extensions or []:
-        if len(item) == 3:
-            ext_name, ext_path, kind = item[0], item[1], item[2]
-        else:
-            ext_name, ext_path = item[0], item[1]
-            kind = "xml"
+        ext_name, ext_path, kind, safe_mode = _parse_nested_extension(item)
         if kind == "cfe":
             load_cf(
                 ibcmd,
@@ -124,6 +157,16 @@ def build_with_ibcmd(
             run=run,
         )
         steps.append(f"apply:{ext_name}")
+        update_extension_properties(
+            ibcmd,
+            db_path=db_path,
+            data_path=data_path,
+            name=ext_name,
+            safe_mode=safe_mode,
+            unsafe_action_protection=safe_mode,
+            run=run,
+        )
+        steps.append(_extension_safe_mode_step(ext_name, safe_mode=safe_mode))
 
     if cf_path is not None:
         save_cf(

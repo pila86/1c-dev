@@ -147,6 +147,83 @@ def test_validate_manifest_schema2_empty_scope_ok() -> None:
     assert validate_manifest(data) == []
 
 
+def test_validate_manifest_extension_safe_mode_ok() -> None:
+    """safeMode on nested extension and standalone type=extension is allowed."""
+    data = {
+        "schema": "2",
+        "project": {"name": "shop"},
+        "platform": {"version": "8.3.27"},
+        "configurations": [
+            {
+                "id": "main",
+                "type": "configuration",
+                "default": True,
+                "source": {"format": "xml", "path": "src/cf"},
+                "extensions": [
+                    {
+                        "id": "custom",
+                        "name": "CustomExt",
+                        "safeMode": False,
+                        "source": {"format": "xml", "path": "src/cfe/custom"},
+                    }
+                ],
+            },
+            {
+                "id": "my-ext",
+                "type": "extension",
+                "safeMode": True,
+                "source": {"format": "xml", "path": "src/cfe/my-ext"},
+            },
+        ],
+        "runtimes": [
+            {
+                "id": "main-dev",
+                "configuration": "main",
+                "type": "file",
+                "path": ".1c-dev/runtime/main",
+                "default": True,
+            },
+            {
+                "id": "ext-dev",
+                "configuration": "my-ext",
+                "type": "file",
+                "path": ".1c-dev/runtime/my-ext",
+            },
+        ],
+    }
+    assert validate_manifest(data) == []
+
+
+def test_validate_manifest_safe_mode_on_configuration_rejected() -> None:
+    data = {
+        "schema": "2",
+        "project": {"name": "shop"},
+        "platform": {"version": "8.3.27"},
+        "configurations": [
+            {
+                "id": "main",
+                "type": "configuration",
+                "default": True,
+                "safeMode": True,
+                "source": {"format": "xml", "path": "src/cf"},
+            }
+        ],
+        "runtimes": [
+            {
+                "id": "main-dev",
+                "configuration": "main",
+                "type": "file",
+                "path": ".1c-dev/runtime/main",
+                "default": True,
+            }
+        ],
+    }
+    diags = validate_manifest(data)
+    assert diags
+    assert all(d.get("code") == "1CP003" for d in diags)
+    assert any("safeMode" in d["message"] and "extension" in d["message"] for d in diags)
+
+
 def test_validate_manifest_schema2_conf_without_runtime() -> None:
     data = {
         "schema": "2",

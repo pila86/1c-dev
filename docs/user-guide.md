@@ -66,6 +66,9 @@ cd existing-src
 1c-dev extension list
 ```
 
+`build` по умолчанию снимает safe-mode у загруженных расширений; оставить защиту —
+`safeMode: true` в `extensions[]` (или у standalone `type: extension`).
+
 Тестовое расширение (путь вне scope конфигурации) — через `--path` / манифест `configurations[].tests` (см. ADR-029, ADR-034).
 
 ## 6. XML ↔ EDT

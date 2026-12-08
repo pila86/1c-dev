@@ -216,18 +216,26 @@ def _fake_build_ok(
     source_dir: Path,
     cf_path: Path | None = None,
     primary_extension: str | None = None,
-    extensions: list[tuple[str, Path]] | None = None,
+    primary_safe_mode: bool = False,
+    extensions: list[tuple[Any, ...]] | None = None,
     run: Any = None,
 ) -> list[str]:
+    del ibcmd, data_path, source_dir, primary_safe_mode, run
     db_path.mkdir(parents=True, exist_ok=True)
     (db_path / IB_MARKER).write_bytes(b"")
     if primary_extension:
-        steps = [f"import:{primary_extension}", f"apply:{primary_extension}"]
+        steps = [
+            f"import:{primary_extension}",
+            f"apply:{primary_extension}",
+            f"safe-mode:{primary_extension}",
+        ]
     else:
         steps = ["create", "import", "apply"]
-    for name, _dir in extensions or []:
+    for item in extensions or []:
+        name = item[0]
         steps.append(f"import:{name}")
         steps.append(f"apply:{name}")
+        steps.append(f"safe-mode:{name}")
     if cf_path is not None:
         cf_path.parent.mkdir(parents=True, exist_ok=True)
         cf_path.write_bytes(b"CF")
@@ -353,6 +361,7 @@ def test_run_build_with_nested_extensions(tmp_path: Path) -> None:
         "apply",
         "import:CustomExt",
         "apply:CustomExt",
+        "safe-mode:CustomExt",
     ]
     ext_imports = [
         a for a in captured if "import" in a and "--extension=CustomExt" in a
@@ -362,6 +371,98 @@ def test_run_build_with_nested_extensions(tmp_path: Path) -> None:
         a for a in captured if "apply" in a and "--extension=CustomExt" in a
     ]
     assert len(ext_applies) == 1
+    updates = [
+        a
+        for a in captured
+        if a[:3] == [str(ibcmd), "extension", "update"] and "--name=CustomExt" in a
+    ]
+    assert len(updates) == 1
+    assert "--safe-mode=no" in updates[0]
+    assert "--unsafe-action-protection=no" in updates[0]
+
+
+def test_run_build_nested_extension_safe_mode_on(tmp_path: Path) -> None:
+    """Manifest safeMode: true keeps platform protection after build."""
+    import yaml
+
+    target = tmp_path / "shop"
+    target.mkdir()
+    assert bootstrap_configuration_project(target, name="Shop").status == "ok"
+
+    ext_dir = target / "src" / "cfe" / "locked"
+    ext_dir.mkdir(parents=True)
+    (ext_dir / "Configuration.xml").write_text(
+        '<?xml version="1.0"?><MetaDataObject/>',
+        encoding="utf-8",
+    )
+    manifest_path = target / ".1c-dev" / "project.yaml"
+    data = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    data["configurations"][0]["extensions"] = [
+        {
+            "id": "locked",
+            "name": "LockedExt",
+            "purpose": "product",
+            "safeMode": True,
+            "source": {"format": "xml", "path": "src/cfe/locked"},
+        }
+    ]
+    manifest_path.write_text(
+        yaml.safe_dump(data, allow_unicode=True, sort_keys=False),
+        encoding="utf-8",
+    )
+
+    ibcmd = tmp_path / "ibcmd"
+    ibcmd.write_text("", encoding="utf-8")
+    captured: list[list[str]] = []
+
+    def run(argv: list[str]) -> IbcmdRunResult:
+        captured.append(argv)
+        return _ok_run(argv)
+
+    result = run_build(
+        target,
+        discover=lambda: _fake_discovery(ibcmd=ibcmd),
+        run=run,
+    )
+    assert result.status == "ok", result.to_payload()
+    assert "safe-mode-on:LockedExt" in result.steps
+    updates = [
+        a
+        for a in captured
+        if a[:3] == [str(ibcmd), "extension", "update"] and "--name=LockedExt" in a
+    ]
+    assert len(updates) == 1
+    assert "--safe-mode=yes" in updates[0]
+    assert "--unsafe-action-protection=yes" in updates[0]
+
+
+def test_run_build_standalone_extension_clears_safe_mode(tmp_path: Path) -> None:
+    """Standalone type=extension gets extension update after apply (default off)."""
+    from core.project.init import init_project
+
+    target = tmp_path / "ext"
+    target.mkdir()
+    assert init_project(target, project_type="extension", name="MyExt").status == "ok"
+
+    ibcmd = tmp_path / "ibcmd"
+    ibcmd.write_text("", encoding="utf-8")
+    captured: list[list[str]] = []
+
+    def run(argv: list[str]) -> IbcmdRunResult:
+        captured.append(argv)
+        return _ok_run(argv)
+
+    result = run_build(
+        target,
+        discover=lambda: _fake_discovery(ibcmd=ibcmd),
+        run=run,
+    )
+    assert result.status == "ok", result.to_payload()
+    assert "safe-mode:MyExt" in result.steps
+    updates = [a for a in captured if a[:3] == [str(ibcmd), "extension", "update"]]
+    assert len(updates) == 1
+    assert "--name=MyExt" in updates[0]
+    assert "--safe-mode=no" in updates[0]
 
 
 def test_run_build_missing_extension_source(tmp_path: Path) -> None:
@@ -436,12 +537,17 @@ def test_run_build_with_cfe_extension(tmp_path: Path) -> None:
         "apply",
         "load:CustomExt",
         "apply:CustomExt",
+        "safe-mode:CustomExt",
     ]
     loads = [a for a in captured if "load" in a and "--extension=CustomExt" in a]
     assert len(loads) == 1
     assert str(cfe_path.resolve()) in loads[0]
     assert not any(
         "import" in a and "--extension=CustomExt" in a for a in captured
+    )
+    assert any(
+        a[:3] == [str(ibcmd), "extension", "update"] and "--safe-mode=no" in a
+        for a in captured
     )
 
 

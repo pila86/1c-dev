@@ -70,6 +70,10 @@
             "type": "boolean",
             "description": "Default configuration для CLI/MCP без --config. Не более одной true."
           },
+          "safeMode": {
+            "type": "boolean",
+            "description": "Только для type: extension (standalone). true — оставить safe-mode/unsafe-action-protection после build; false/omit — снять (default). Для type: configuration запрещено (validate)."
+          },
           "source": {
             "type": "object",
             "required": ["format", "path"],
@@ -105,6 +109,10 @@
                 "purpose": {
                   "type": "string",
                   "enum": ["product", "tests", "other"]
+                },
+                "safeMode": {
+                  "type": "boolean",
+                  "description": "После build: true — safe-mode/unsafe-action-protection=yes; false/omit — no (default)."
                 },
                 "source": {
                   "type": "object",

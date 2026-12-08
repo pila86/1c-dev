@@ -30,7 +30,7 @@
       "type": "array",
       "items": {
         "type": "string",
-        "description": "Pipeline step: edt-export, create/import/apply/save, or import|apply|load:<extensionName>."
+        "description": "Pipeline step: edt-export, create/import/apply/save, import|apply|load:<extensionName>, or safe-mode|safe-mode-on:<extensionName>."
       }
     },
     "diagnostics": {

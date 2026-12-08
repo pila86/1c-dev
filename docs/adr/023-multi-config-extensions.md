@@ -10,10 +10,10 @@ Schema `"1"` описывает один `source` и один `project.type`. Н
 ## Решение
 
 1. В манифесте schema `"2"`: массив **`configurations[]`** с полями `id`, `type`, `source` (`format`/`path`), опционально `default`, опционально **`extensions[]`**.
-2. Элемент extension: `id`, `name` (имя для ibcmd `--extension`), `source`, опционально `purpose` (`product` | `tests` | …).
+2. Элемент extension: `id`, `name` (имя для ibcmd `--extension`), `source`, опционально `purpose` (`product` | `tests` | …), опционально **`safeMode`** (boolean; default / omit = `false`).
 3. CLI/MCP: `--config` / `config_id`; default = configuration с `default: true` (ровно одна) или единственная configuration.
-4. **`build`:** загрузить configuration, затем каждое extension в ИБ, выбранную через `runtimes[]` (ADR-026).
-5. Adapter `platform_ibcmd`: поддержка `--extension` на import/apply/save/load/export (argv заморожены spike [#84](https://github.com/pila86/1c-dev/issues/84)).
+4. **`build`:** загрузить configuration, затем каждое extension в ИБ, выбранную через `runtimes[]` (ADR-026). После каждого `apply` расширения — `ibcmd extension update --safe-mode` / `--unsafe-action-protection` по `safeMode` (default **off** = `no`). То же для standalone `configurations[].type=extension` (`configurations[].safeMode`; на `type: configuration` поле запрещено validate’ом).
+5. Adapter `platform_ibcmd`: поддержка `--extension` на import/apply/save/load/export (argv заморожены spike [#84](https://github.com/pila86/1c-dev/issues/84)); `extension update` для safe-mode после apply.
 6. Must: установка extension в ИБ из XML source. Should: из `.cfe` через `infobase config load --extension` (#95).
 7. Scaffold: `templates/extension/` + `init --type extension` (standalone) и добавление extension в configuration-проект (`extension.add`). Lifecycle **configuration** (не extension): `configuration.add|list|…` ([ADR-027](027-configuration-lifecycle.md) / #100).
 8. Связь с ИБ — только через `runtimes[]`, не поле `runtime:` у configuration.
@@ -32,10 +32,12 @@ ibcmd config save            --db-path=… --data=… --extension=<Name> --db <f
 ibcmd infobase config load   --db-path=… --data=… --extension=<Name> [--force] <file.cfe>
 ibcmd infobase config check  --db-path=… --data=… --extension=<Name> [--force]
 ibcmd extension list         --db-path=… --data=…
+ibcmd extension update       --db-path=… --data=… --name=<Name> --safe-mode=yes|no --unsafe-action-protection=yes|no
 ```
 
 - `--extension` = имя расширения (`extensions[].name`), не manifest `id`.
 - `extension create` до XML-import **не обязателен** (import/load сами создают расширение); create нужен, если заранее задаём prefix/purpose.
+- После load/import+apply `build` всегда делает `extension update` (пара `safe-mode` / `unsafe-action-protection`); манифест `safeMode: true` → `yes`, иначе `no`.
 - Полный протокол и gaps: [docs/archive/README.md](../archive/README.md)
 
 ## Альтернативы
