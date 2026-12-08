@@ -173,6 +173,13 @@ Jira: в `.env` `JIRA_*`; hostname часто только через `HTTP_PROX
 1. `*.crt`/`*.pem` → `docker/agent/certs/` (+ rebuild) или mount `ORG_CERTS_HOST_DIR`.
 2. `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` в `.env` (в `NO_PROXY` — loopback, HASP IP, DNS sibling’ов).
 
+Сборка (`build-oh.sh`) подхватывает прокси из `.env` / `proxy.env`; можно переопределить:
+
+```bash
+./docker/agent/build-oh.sh --proxy http://host:8118
+./docker/agent/build-oh.sh --direct   # без прокси (если PyPI доступен напрямую)
+```
+
 ## Сборка по шагам
 
 ```bash

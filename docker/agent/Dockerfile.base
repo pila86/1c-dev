@@ -146,6 +146,7 @@ COPY --from=edt /etc/1C /etc/1C
 
 # Ensure current symlink exists even if stage layout differs.
 # Drop platform-bundled libstdc++ — it is older than Ubuntu 24 libs and breaks 1cv8/webkit.
+# DisableUnsafeActionProtection — иначе защита от опасных действий ломает расширения / YaXUnit.
 RUN set -eux; \
     if [ ! -e /opt/1cv8/current ]; then \
       ibcmd="$(find /opt/1cv8 -type f -name ibcmd | sort -V | tail -n1)"; \
@@ -161,7 +162,12 @@ RUN set -eux; \
     mkdir -p /opt/1C/1CE/components; \
     ln -sfn "$(dirname "$edtcli")" /opt/1C/1CE/components/1cedtcli; \
     ring="$(find /opt/1C/1CE -type f -name ring | head -n1 || true)"; \
-    if [ -n "$ring" ]; then ln -sfn "$(dirname "$ring")" /opt/1C/1CE/components/1c-enterprise-ring; fi
+    if [ -n "$ring" ]; then ln -sfn "$(dirname "$ring")" /opt/1C/1CE/components/1c-enterprise-ring; fi; \
+    mkdir -p /opt/1cv8/conf; \
+    cfg=/opt/1cv8/conf/conf.cfg; \
+    # Installer may leave SystemLanguage=System without trailing newline (+ UTF-8 BOM).
+    # Naive append glues keys into one line — rewrite cleanly.
+    printf '%s\n' 'SystemLanguage=System' 'DisableUnsafeActionProtection=.*' > "$cfg"
 
 # Install 1c-dev from this repo (pin = build context commit)
 COPY pyproject.toml poetry.lock README.md /opt/1c-dev-src/
@@ -175,12 +181,22 @@ COPY toolchain /opt/1c-dev-src/toolchain
 COPY catalog /opt/1c-dev-src/catalog
 COPY tools /opt/1c-dev-src/tools
 
-# Optional corp proxy for toolchain sync (Maven Central / Apache ASF / GitHub).
+# Optional corp proxy for pip / toolchain sync (Maven Central / Apache ASF / GitHub).
+# Pass via build-oh.sh (--proxy / .env) or: --build-arg HTTP_PROXY=...
 ARG HTTP_PROXY=
 ARG HTTPS_PROXY=
 ARG NO_PROXY=localhost,127.0.0.1,::1,.local
+ARG http_proxy=
+ARG https_proxy=
+ARG no_proxy=
 
-RUN python3 -m venv /opt/1c-dev-venv \
+RUN export HTTP_PROXY="${HTTP_PROXY:-}" \
+       HTTPS_PROXY="${HTTPS_PROXY:-${HTTP_PROXY:-}}" \
+       NO_PROXY="${NO_PROXY:-localhost,127.0.0.1,::1,.local}" \
+       http_proxy="${http_proxy:-$HTTP_PROXY}" \
+       https_proxy="${https_proxy:-${HTTPS_PROXY:-$HTTP_PROXY}}" \
+       no_proxy="${no_proxy:-$NO_PROXY}" \
+  && python3 -m venv /opt/1c-dev-venv \
   && /opt/1c-dev-venv/bin/pip install --no-cache-dir --upgrade pip \
   && /opt/1c-dev-venv/bin/pip install --no-cache-dir "/opt/1c-dev-src" \
   && ln -sfn /opt/1c-dev-venv/bin/1c-dev /usr/local/bin/1c-dev \
@@ -191,7 +207,13 @@ RUN python3 -m venv /opt/1c-dev-venv \
 # gcc/make for apache; JDK 21 for md-reader/docs-facade Gradle toolchains (bytecode 21+).
 # Bake jars so non-root conversation need not rebuild into read-only site-packages.
 # Gradle wrappers are 9.1+ (Gradle 8.10 cannot run on JDK 25 / class file 69).
-RUN apt-get update \
+RUN export HTTP_PROXY="${HTTP_PROXY:-}" \
+       HTTPS_PROXY="${HTTPS_PROXY:-${HTTP_PROXY:-}}" \
+       NO_PROXY="${NO_PROXY:-localhost,127.0.0.1,::1,.local}" \
+       http_proxy="${http_proxy:-$HTTP_PROXY}" \
+       https_proxy="${https_proxy:-${HTTPS_PROXY:-$HTTP_PROXY}}" \
+       no_proxy="${no_proxy:-$NO_PROXY}" \
+  && apt-get update \
   && apt-get install -y --no-install-recommends \
       build-essential \
       make \
@@ -199,11 +221,7 @@ RUN apt-get update \
       libexpat1-dev \
       openjdk-21-jdk-headless \
   && rm -rf /var/lib/apt/lists/* \
-  && HTTP_PROXY="${HTTP_PROXY}" HTTPS_PROXY="${HTTPS_PROXY:-$HTTP_PROXY}" \
-     NO_PROXY="${NO_PROXY}" \
-     http_proxy="${HTTP_PROXY}" https_proxy="${HTTPS_PROXY:-$HTTP_PROXY}" \
-     no_proxy="${NO_PROXY}" \
-     JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 \
+  && JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 \
      XDG_CACHE_HOME=/opt/1c-dev-cache \
      1c-dev toolchain sync \
   && test -f /opt/1c-dev-cache/1c-dev/tools/md-reader.jar \
