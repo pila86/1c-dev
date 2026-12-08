@@ -11,6 +11,10 @@
 #     -t 1c-agent-oh:8.5.1-edt2026.2 \
 #     -f docker/agent/Dockerfile.openhands \
 #     docker/agent
+#
+# HTTP(S)_PROXY build-args are for apt/curl during the image build ONLY.
+# They must NOT become image ENV — runtime proxy comes from compose .env
+# via docker-wrapper → conversation -e HTTP_PROXY=...
 
 ARG BASE_IMAGE=1c-agent-base:8.5.1-edt2026.2
 FROM ${BASE_IMAGE}
@@ -19,10 +23,13 @@ ARG OH_AGENT_SERVER_VERSION=1.64.1
 ARG OH_UID=10001
 ARG OH_GID=10001
 ARG OH_USERNAME=openhands
-# Baked defaults for conversation containers (OH does not forward arbitrary env)
+# Build-time only (pip/apt/curl). Not persisted as ENV.
 ARG HTTP_PROXY=
 ARG HTTPS_PROXY=
 ARG NO_PROXY=localhost,127.0.0.1,::1,.local,host.docker.internal
+ARG http_proxy=
+ARG https_proxy=
+ARG no_proxy=
 ARG HASP_SERVER_ADDR=
 
 LABEL org.opencontainers.image.title="1c-agent-oh" \
@@ -31,13 +38,8 @@ LABEL org.opencontainers.image.title="1c-agent-oh" \
 
 USER root
 
-ENV HTTP_PROXY=${HTTP_PROXY} \
-    HTTPS_PROXY=${HTTPS_PROXY} \
-    NO_PROXY=${NO_PROXY} \
-    http_proxy=${HTTP_PROXY} \
-    https_proxy=${HTTPS_PROXY} \
-    no_proxy=${NO_PROXY} \
-    HASP_SERVER_ADDR=${HASP_SERVER_ADDR}
+# HASP may be baked; proxy must not — conversations get it from Canvas/compose.
+ENV HASP_SERVER_ADDR=${HASP_SERVER_ADDR}
 
 # BrowserToolSet needs a real Chromium on PATH. Ubuntu 24.04's apt
 # chromium-browser is a snap stub (unusable in Docker) — install Google Chrome
@@ -47,7 +49,13 @@ ENV CHROME_BIN=/usr/bin/chromium \
     PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium \
     CHROMIUM_FLAGS="--no-sandbox --disable-setuid-sandbox --disable-dev-shm-usage --disable-gpu"
 
-RUN apt-get update \
+RUN export HTTP_PROXY="${HTTP_PROXY:-}" \
+       HTTPS_PROXY="${HTTPS_PROXY:-${HTTP_PROXY:-}}" \
+       NO_PROXY="${NO_PROXY:-localhost,127.0.0.1,::1,.local,host.docker.internal}" \
+       http_proxy="${http_proxy:-$HTTP_PROXY}" \
+       https_proxy="${https_proxy:-${HTTPS_PROXY:-$HTTP_PROXY}}" \
+       no_proxy="${no_proxy:-$NO_PROXY}" \
+  && apt-get update \
   && apt-get install -y --no-install-recommends \
        tini curl ca-certificates tmux gnupg fonts-liberation \
   && curl -fsSL https://dl.google.com/linux/linux_signing_key.pub \
@@ -87,16 +95,7 @@ RUN apt-get update \
 COPY entrypoint-openhands.sh /usr/local/bin/agent-entrypoint-oh.sh
 # Refresh agent scripts without rebuilding full base (seed/bootstrap evolve often).
 COPY scripts/ /opt/1c-agent/scripts/
-RUN chmod +x /usr/local/bin/agent-entrypoint-oh.sh /opt/1c-agent/scripts/*.sh \
-  && printf '%s\n' \
-       "export HTTP_PROXY='${HTTP_PROXY}'" \
-       "export HTTPS_PROXY='${HTTPS_PROXY}'" \
-       "export NO_PROXY='${NO_PROXY}'" \
-       "export http_proxy='${HTTP_PROXY}'" \
-       "export https_proxy='${HTTPS_PROXY}'" \
-       "export no_proxy='${NO_PROXY}'" \
-       > /etc/1c-agent/proxy.env \
-  && chown ${OH_USERNAME}:${OH_USERNAME} /etc/1c-agent/proxy.env
+RUN chmod +x /usr/local/bin/agent-entrypoint-oh.sh /opt/1c-agent/scripts/*.sh
 
 ENV LC_ALL=C.UTF-8 \
     LANG=C.UTF-8 \

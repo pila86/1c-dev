@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # Build 1c-agent-base (if needed) and 1c-agent-oh.
 #
-# Proxy (priority: CLI > env already exported > docker/agent/.env > proxy.env):
+# Build-time proxy only (apt/pip/curl during docker build). Does NOT bake into
+# the image ENV. Runtime proxy for conversations comes from compose .env via
+# docker-wrapper.
+#
+# Priority: CLI > env already exported > docker/agent/.env > proxy.env
 #   ./build-oh.sh --proxy http://host:8118
 #   ./build-oh.sh --http-proxy URL --https-proxy URL --no-proxy 'localhost,.corp'
 #   ./build-oh.sh --direct          # build without HTTP(S)_PROXY (PyPI/apt direct)
 #   HTTP_PROXY=... ./build-oh.sh
-#   # or set HTTP_PROXY/HTTPS_PROXY/NO_PROXY in docker/agent/.env
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
@@ -15,12 +18,14 @@ usage() {
   cat <<'EOF'
 Build 1c-agent-base (if needed) and 1c-agent-oh.
 
-Proxy (priority: CLI > exported env > docker/agent/.env > proxy.env):
+Build-time proxy (apt/pip only; NOT written into image ENV):
   ./build-oh.sh --proxy http://host:8118
   ./build-oh.sh --proxy host:8118          # схема http:// добавится сама
   ./build-oh.sh --http-proxy URL --https-proxy URL --no-proxy 'localhost,.corp'
   ./build-oh.sh --direct          # без HTTP(S)_PROXY (PyPI/apt напрямую)
   HTTP_PROXY=... ./build-oh.sh
+
+Runtime proxy for chats: HTTP_PROXY in docker/agent/.env (compose → docker-wrapper).
 
 Other:
   SKIP_BASE=1 ./build-oh.sh       # только OH-слой
@@ -184,12 +189,12 @@ fi
 
 echo "==> Building $OH_TAG (agent-server $OH_AGENT_SERVER_VERSION)"
 if [[ -n "${HTTP_PROXY}" ]]; then
-  echo "    HTTP_PROXY=${HTTP_PROXY} HASP_SERVER_ADDR=${HASP_SERVER_ADDR:-<empty>}"
+  echo "    build-proxy=${HTTP_PROXY} (RUN only; not image ENV) HASP_SERVER_ADDR=${HASP_SERVER_ADDR:-<empty>}"
 else
-  echo "    proxy: direct  HASP_SERVER_ADDR=${HASP_SERVER_ADDR:-<empty>}"
+  echo "    build-proxy: direct  HASP_SERVER_ADDR=${HASP_SERVER_ADDR:-<empty>}"
 fi
-# Bake proxy/HASP into image: conversation containers do not inherit Canvas env.
-# Git workspace is a host bind-mount (OH_WORKSPACES_ROOT/<slug> via docker-wrapper), not baked.
+# Proxy build-args feed apt/curl in RUN only. Runtime proxy: compose → docker-wrapper.
+# HASP may still be baked. Workspace is host bind-mount, not baked.
 docker build \
   --build-arg BASE_IMAGE="$BASE_TAG" \
   --build-arg OH_AGENT_SERVER_VERSION="$OH_AGENT_SERVER_VERSION" \

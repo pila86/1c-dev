@@ -171,13 +171,14 @@ Jira: в `.env` `JIRA_*`; hostname часто только через `HTTP_PROX
 ## Корп. CA и прокси
 
 1. `*.crt`/`*.pem` → `docker/agent/certs/` (+ rebuild) или mount `ORG_CERTS_HOST_DIR`.
-2. `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` в `.env` (в `NO_PROXY` — loopback, HASP IP, DNS sibling’ов).
+2. `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` в `.env` (в `NO_PROXY` — loopback, HASP IP, DNS sibling’ов) — это **runtime** для Canvas и чатов (`docker-wrapper` прокидывает в conversation).
 
-Сборка (`build-oh.sh`) подхватывает прокси из `.env` / `proxy.env`; можно переопределить:
+Сборка: `--proxy` / `.env` нужны только для apt/pip во время `docker build` и **не** запекаются в ENV образа:
 
 ```bash
-./docker/agent/build-oh.sh --proxy http://host:8118
-./docker/agent/build-oh.sh --direct   # без прокси (если PyPI доступен напрямую)
+./docker/agent/build-oh.sh --proxy http://host:8119   # только сборка (временный порт ок)
+./docker/agent/build-oh.sh --direct                   # PyPI/apt напрямую
+# runtime чатов → HTTP_PROXY из docker/agent/.env (compose), не из --proxy сборки
 ```
 
 ## Сборка по шагам

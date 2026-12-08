@@ -255,6 +255,9 @@ while [[ $i -le $# ]]; do
     fi
     # Sibling MCP live in compose. NO_PROXY: Settings 127.0.0.1 + compose DNS.
     _no_proxy="${NO_PROXY:-localhost,127.0.0.1,::1,.local,host.docker.internal,bsl-ls,v8std-mcp,v8std,v8std-site,mcp,mcp-atlassian}"
+    # Runtime proxy from Canvas/compose (.env) — not from image bake.
+    _http_proxy="${HTTP_PROXY:-${http_proxy:-}}"
+    _https_proxy="${HTTPS_PROXY:-${https_proxy:-${_http_proxy}}}"
     # DISPLAY for 1cv8 DESIGNER /CheckModules (Xvfb started by conversation entrypoint).
     _display="${DISPLAY:-:99}"
     # ibsrv: Docker default RLIMIT_MEMLOCK≈8MiB → mlock core; pids.max=512 + many
@@ -282,6 +285,15 @@ while [[ $i -le $# ]]; do
       -e "NO_PROXY=${_no_proxy}"
       -e "no_proxy=${_no_proxy}"
     )
+    if [[ -n "${_http_proxy}" ]]; then
+      printf '[docker-wrapper] HTTP_PROXY=%s\n' "${_http_proxy}" >&2
+      out+=(
+        -e "HTTP_PROXY=${_http_proxy}"
+        -e "http_proxy=${_http_proxy}"
+        -e "HTTPS_PROXY=${_https_proxy}"
+        -e "https_proxy=${_https_proxy}"
+      )
+    fi
     # Host entrypoint / scripts override (MCP forwarders etc.). Paths are
     # resolved by *host* dockerd via the socket — absolute on the host.
     if [[ -n "${OH_INJECT_OH_ENTRYPOINT:-}" ]]; then

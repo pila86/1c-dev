@@ -7,6 +7,11 @@ _proxy_log() { printf '[agent-proxy] %s\n' "$*"; }
 
 mkdir -p /etc/1c-agent
 
+# docker -e / compose wins over a baked /etc/1c-agent/proxy.env (old images).
+_PRE_HTTP_PROXY="${HTTP_PROXY:-${http_proxy:-}}"
+_PRE_HTTPS_PROXY="${HTTPS_PROXY:-${https_proxy:-}}"
+_PRE_NO_PROXY="${NO_PROXY:-${no_proxy:-}}"
+
 if [[ -f /etc/1c-agent/proxy.env ]]; then
   # shellcheck disable=SC1091
   set -a
@@ -15,6 +20,10 @@ if [[ -f /etc/1c-agent/proxy.env ]]; then
   set +a
   _proxy_log "loaded /etc/1c-agent/proxy.env"
 fi
+
+[[ -n "${_PRE_HTTP_PROXY}" ]] && export HTTP_PROXY="${_PRE_HTTP_PROXY}" http_proxy="${_PRE_HTTP_PROXY}"
+[[ -n "${_PRE_HTTPS_PROXY}" ]] && export HTTPS_PROXY="${_PRE_HTTPS_PROXY}" https_proxy="${_PRE_HTTPS_PROXY}"
+[[ -n "${_PRE_NO_PROXY}" ]] && export NO_PROXY="${_PRE_NO_PROXY}" no_proxy="${_PRE_NO_PROXY}"
 
 # Prefer uppercase; mirror to lowercase for tools that only read one form.
 if [[ -n "${HTTP_PROXY:-${http_proxy:-}}" ]]; then
