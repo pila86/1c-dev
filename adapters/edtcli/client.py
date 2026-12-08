@@ -209,9 +209,12 @@ def _eclipse_project_name(project_dir: Path) -> str | None:
     except (OSError, ElementTree.ParseError):
         return None
     name_el = root.find("name")
-    if name_el is None or not (name_el.text or "").strip():
+    if name_el is None:
         return None
-    return name_el.text.strip()
+    name = (name_el.text or "").strip()
+    if not name:
+        return None
+    return name
 
 
 def _sanitize_export_alias(name: str) -> str:
