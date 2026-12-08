@@ -2,6 +2,7 @@
 """Seed Agent Canvas Settings at compose start (idempotent).
 
 - Provider Connection + LLM profile (local openai-compatible)
+- Condenser (max_tokens = input − output headroom; earlier event soft-cap)
 - Agent profiles per project under OH_WORKSPACES_ROOT
 - MCP: stdio 1c-dev + HTTP siblings (bsl-ls / v8std / mcp-atlassian)
 
@@ -48,6 +49,11 @@ OH_CONVERSATION_RUNTIME = (
     os.environ.get("OH_CONVERSATION_RUNTIME") or "docker"
 ).strip().lower()
 
+# Condenser: max_tokens = input − reserved (default reserved = output).
+# Soft event backstop earlier than Canvas stock (240) — OH has no Kilocode prune.
+OH_CONDENSER_MAX_SIZE = int(os.environ.get("OH_CONDENSER_MAX_SIZE", "120"))
+OH_CONDENSER_KEEP_FIRST = int(os.environ.get("OH_CONDENSER_KEEP_FIRST", "4"))
+
 MCP_HTTP_SERVERS = os.environ.get("MCP_HTTP_SERVERS", "bsl-ls,v8std,atlassian")
 BSL_LS_URL = os.environ.get("MCP_BSL_LS_URL", "http://127.0.0.1:18767/mcp")
 V8STD_URL = os.environ.get("MCP_V8STD_URL", "http://127.0.0.1:18766/mcp")
@@ -61,6 +67,59 @@ OH_PROJECT_SLUGS = (os.environ.get("OH_PROJECT_SLUGS") or "").strip()
 
 def log(msg: str) -> None:
     print(f"[oh-bootstrap] {msg}", flush=True)
+
+
+def _env_int(name: str) -> int | None:
+    raw = (os.environ.get(name) or "").strip()
+    if not raw:
+        return None
+    try:
+        return int(raw)
+    except ValueError:
+        log(f"WARN: {name}={raw!r} is not an int — ignore")
+        return None
+
+
+def desired_condenser() -> dict[str, Any]:
+    """LLM summarizing condenser with headroom under LLM_MAX_INPUT_TOKENS."""
+    explicit = _env_int("OH_CONDENSER_MAX_TOKENS")
+    if explicit is not None:
+        max_tokens = explicit
+    else:
+        reserved = _env_int("OH_CONDENSER_RESERVED_TOKENS")
+        if reserved is None:
+            reserved = LLM_MAX_OUT if LLM_MAX_OUT > 0 else 32000
+        max_tokens = max(LLM_MAX_IN - reserved, 1)
+    # keep_first must be < max_size // 2 (SDK validator).
+    keep_first = OH_CONDENSER_KEEP_FIRST
+    max_size = OH_CONDENSER_MAX_SIZE
+    if max_size < 4:
+        max_size = 4
+    if keep_first >= max_size // 2:
+        keep_first = max(max_size // 2 - 1, 0)
+        log(
+            f"WARN: OH_CONDENSER_KEEP_FIRST too large for max_size={max_size}; "
+            f"clamped to {keep_first}"
+        )
+    return {
+        "condenser_kind": "llm_summarizing",
+        "enabled": True,
+        "max_size": max_size,
+        "max_tokens": max_tokens,
+        "keep_first": keep_first,
+        "minimum_progress": 0.1,
+        "hard_context_reset_max_retries": 5,
+        "hard_context_reset_context_scaling": 0.8,
+    }
+
+
+def condenser_matches(cur: Any, wanted: dict[str, Any]) -> bool:
+    if not isinstance(cur, dict):
+        return False
+    for key, val in wanted.items():
+        if cur.get(key) != val:
+            return False
+    return True
 
 
 def api(
@@ -254,6 +313,35 @@ def ensure_conversation_settings() -> None:
     log(f"conversation_settings updated: {diff}")
 
 
+def ensure_condenser_settings() -> None:
+    """Seed agent_settings.condenser (token headroom + earlier event soft-cap)."""
+    wanted = desired_condenser()
+    code, settings = api("GET", "/api/settings")
+    if code != 200 or not isinstance(settings, dict):
+        log(f"WARN: GET settings for condenser HTTP {code}")
+        return
+    agent = settings.get("agent_settings")
+    cur = agent.get("condenser") if isinstance(agent, dict) else None
+    if condenser_matches(cur, wanted):
+        log(
+            f"condenser ok (max_tokens={wanted['max_tokens']}, "
+            f"max_size={wanted['max_size']}, keep_first={wanted['keep_first']})"
+        )
+        return
+    code, resp = api(
+        "PATCH",
+        "/api/settings",
+        {"agent_settings_diff": {"condenser": wanted}},
+    )
+    if code != 200:
+        log(f"WARN: condenser PATCH HTTP {code}: {resp}")
+        return
+    log(
+        f"condenser updated: max_tokens={wanted['max_tokens']}, "
+        f"max_size={wanted['max_size']}, keep_first={wanted['keep_first']}"
+    )
+
+
 def mcp_entry(settings: dict[str, Any], key: str) -> dict[str, Any] | None:
     # Settings shapes vary; search mcp_config under agent_settings or top-level.
     candidates: list[Any] = [
@@ -308,7 +396,7 @@ def upsert_mcp(key: str, body: dict[str, Any], marker: str) -> None:
 
 
 def ensure_agent_profile_llm_ref() -> None:
-    """Point agent profile 'default' at LLM_PROFILE_NAME (required after fresh data)."""
+    """Point agent profile 'default' at LLM_PROFILE_NAME and seed condenser."""
     code, listing = api("GET", "/api/agent-profiles")
     if code != 200 or not isinstance(listing, dict):
         log(f"WARN: list agent-profiles HTTP {code}: {listing}")
@@ -333,16 +421,26 @@ def ensure_agent_profile_llm_ref() -> None:
     if not isinstance(prof, dict):
         log("WARN: unexpected agent-profile shape")
         return
-    if prof.get("llm_profile_ref") == LLM_PROFILE_NAME:
-        log(f"Agent profile '{name}' already → LLM '{LLM_PROFILE_NAME}'")
+    wanted_condenser = desired_condenser()
+    llm_ok = prof.get("llm_profile_ref") == LLM_PROFILE_NAME
+    condenser_ok = condenser_matches(prof.get("condenser"), wanted_condenser)
+    if llm_ok and condenser_ok:
+        log(
+            f"Agent profile '{name}' already → LLM '{LLM_PROFILE_NAME}' "
+            f"+ condenser ok"
+        )
         return
     prof = dict(prof)
     prof["llm_profile_ref"] = LLM_PROFILE_NAME
+    prof["condenser"] = wanted_condenser
     code, resp = api("POST", f"/api/agent-profiles/{name}", prof)
     if code not in (200, 201):
         log(f"ERROR: save agent-profile HTTP {code}: {resp}")
         return
-    log(f"Agent profile '{name}' → LLM '{LLM_PROFILE_NAME}'")
+    log(
+        f"Agent profile '{name}' → LLM '{LLM_PROFILE_NAME}', "
+        f"condenser max_tokens={wanted_condenser['max_tokens']}"
+    )
 
 
 def list_project_slugs() -> list[str]:
@@ -407,6 +505,7 @@ def ensure_project_agent_profiles() -> None:
         if isinstance(prof, dict):
             base = dict(prof)
 
+    wanted_condenser = desired_condenser()
     for slug in slugs:
         suffix = project_system_suffix(slug)
         body: dict[str, Any] = {
@@ -414,12 +513,13 @@ def ensure_project_agent_profiles() -> None:
             "agent_kind": base.get("agent_kind") or "openhands",
             "llm_profile_ref": LLM_PROFILE_NAME,
             "system_message_suffix": suffix,
+            "condenser": wanted_condenser,
         }
-        for key in ("condenser", "verification", "agent", "tools", "persona"):
+        for key in ("verification", "agent", "tools", "persona"):
             if key in base and base[key] is not None:
                 body[key] = base[key]
 
-        # Idempotent: refresh suffix / llm ref if profile already exists.
+        # Idempotent: refresh suffix / llm ref / condenser if profile exists.
         code_get, existing = api("GET", f"/api/agent-profiles/{slug}")
         if code_get == 200 and isinstance(existing, dict):
             cur = (
@@ -432,6 +532,7 @@ def ensure_project_agent_profiles() -> None:
                 merged["llm_profile_ref"] = LLM_PROFILE_NAME
                 merged["system_message_suffix"] = suffix
                 merged["name"] = slug
+                merged["condenser"] = wanted_condenser
                 body = merged
 
         code_save, resp = api("POST", f"/api/agent-profiles/{slug}", body)
@@ -548,6 +649,7 @@ def main() -> int:
     conn_id = ensure_provider_connection()
     ensure_llm_profile(conn_id)
     ensure_conversation_settings()
+    ensure_condenser_settings()
     ensure_agent_profile_llm_ref()
     ensure_project_agent_profiles()
     seed_mcp()

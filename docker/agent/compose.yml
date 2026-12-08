@@ -431,6 +431,11 @@ services:
       LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT:-none}
       LLM_MAX_INPUT_TOKENS: ${LLM_MAX_INPUT_TOKENS:-210000}
       LLM_MAX_OUTPUT_TOKENS: ${LLM_MAX_OUTPUT_TOKENS:-32000}
+      # Condenser: max_tokens = input − reserved (default reserved = output).
+      OH_CONDENSER_MAX_TOKENS: ${OH_CONDENSER_MAX_TOKENS:-}
+      OH_CONDENSER_RESERVED_TOKENS: ${OH_CONDENSER_RESERVED_TOKENS:-}
+      OH_CONDENSER_MAX_SIZE: ${OH_CONDENSER_MAX_SIZE:-120}
+      OH_CONDENSER_KEEP_FIRST: ${OH_CONDENSER_KEEP_FIRST:-4}
       # Align Settings > conversation default_runtime with Canvas env.
       OH_CONVERSATION_RUNTIME: ${OH_CONVERSATION_RUNTIME:-docker}
       MCP_HTTP_SERVERS: ${MCP_HTTP_SERVERS:-bsl-ls,v8std,atlassian}

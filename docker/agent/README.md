@@ -140,10 +140,24 @@ LLM_PROFILE_NAME=local-qwen
 LLM_NATIVE_TOOL_CALLING=true
 LLM_SUPPORTS_VISION=true
 LLM_REASONING_EFFORT=none
+LLM_MAX_INPUT_TOKENS=210000
+LLM_MAX_OUTPUT_TOKENS=32000
 ```
 
 Префикс `openai/` в модели обязателен для LiteLLM.  
 `LLM_SUPPORTS_VISION=true` пишет в профиль `capability_overrides.supports_vision` — иначе кастомный id вроде `openai/qwen3.8:27b` считается text-only (LiteLLM не знает модель), и Canvas отвечает «does not support image understanding». После смены профиля — **новый чат**.
+
+`LLM_MAX_INPUT/OUTPUT` — **клиентские** капы. Cognitum для `qwen3.8:27b` (через `HTTP_PROXY`, напр. `:8118`) обычно отдаёт `context_length`/`max_input_tokens=262144` и без `max_output_tokens`; 210k/32k — запас внутри окна. Проверка: `HTTP_PROXY=… curl -fsS -H "Authorization: Bearer $LLM_API_KEY" "$LLM_BASE_URL/models"`.
+
+### Condenser (автоочистка контекста)
+
+`openhands-bootstrap` сидит LLM-summarizing condenser в Settings и agent profiles:
+
+- `max_tokens` = `LLM_MAX_INPUT − reserved` (default `reserved` = `LLM_MAX_OUTPUT` → **178000**)
+- `max_size=120`, `keep_first=4` (раньше soft-сжатие по events; в OH нет Kilocode-style prune)
+
+Переопределение: `OH_CONDENSER_MAX_TOKENS`, `OH_CONDENSER_RESERVED_TOKENS`, `OH_CONDENSER_MAX_SIZE`, `OH_CONDENSER_KEEP_FIRST`.  
+После смены — bootstrap + **Stop/Restart** уже открытых чатов (или новый чат).
 
 ### Правая панель (Files / Browser)
 
@@ -203,7 +217,8 @@ docker build -t 1c-agent-oh:8.5.1-edt2026.2 \
 | `OH_1C_DEV_OVERLAY` | `1` (default) — свой `.1c-dev` на чат; `0` — общий из checkout |
 | `OH_AGENT_HOST_DIR` | abs path `docker/agent` для bind entrypoint/scripts |
 | `OH_COMPOSE_NETWORK` | сеть стека для conversation |
-| `LLM_*` | сид provider + profile |
+| `LLM_*` | сид provider + profile (210k/32k — клиентские капы) |
+| `OH_CONDENSER_*` | сид condenser (`max_tokens` ≈ input−output, `max_size=120`) |
 | `MCP_*` / `JIRA_*` | sibling MCP |
 | `TOOLCHAIN_CACHE_HOST_DIR` / `TOOLS_SHARE_HOST_DIR` | кэш между чатами |
 | `DOCKER_GID` | GID `docker` на хосте |
