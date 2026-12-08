@@ -8,6 +8,7 @@ from typing import Annotated, Any
 
 import typer
 
+from adapters.test_yaxunit.constants import DEFAULT_TIMEOUT_SEC
 from cli.options import ConfigOption, RuntimeOption
 from cli.output import OutputFormat, OutputOption, resolve_output
 from core.test import (
@@ -19,7 +20,6 @@ from core.test import (
     run_tests,
     wait_tests,
 )
-from adapters.test_yaxunit.constants import DEFAULT_TIMEOUT_SEC
 from core.test.constants import DEFAULT_WAIT_TIMEOUT_SEC
 
 app = typer.Typer(

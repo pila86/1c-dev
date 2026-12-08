@@ -7,6 +7,7 @@ from typing import Any, cast
 from mcp.server.fastmcp import FastMCP
 
 from adapters.source.xmlgen import EditOp, edit_op_from_dict
+from adapters.test_yaxunit.constants import DEFAULT_TIMEOUT_SEC as DEFAULT_TEST_RUN_TIMEOUT_SEC
 from core.build import run_build
 from core.check import run_check
 from core.configuration import (
@@ -91,7 +92,6 @@ from core.test import (
     run_tests,
     wait_tests,
 )
-from adapters.test_yaxunit.constants import DEFAULT_TIMEOUT_SEC as DEFAULT_TEST_RUN_TIMEOUT_SEC
 from core.test.constants import DEFAULT_WAIT_TIMEOUT_SEC as DEFAULT_TEST_WAIT_TIMEOUT_SEC
 from mcp_server._path import resolve_path
 
