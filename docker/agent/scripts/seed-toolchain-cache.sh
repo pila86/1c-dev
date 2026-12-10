@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Copy baked toolchain jars/apache from image into the user XDG cache (idempotent).
-# Conversation runs as uid 10001 — site-packages tools/ is root-owned; bake avoids Gradle there.
+# Conversation runs as OH_HOST_UID — site-packages tools/ is root-owned; bake avoids Gradle there.
 set -eu
 
 BAKE_ROOT="${ONEC_TOOLCHAIN_BAKE:-/opt/1c-dev-cache/1c-dev}"

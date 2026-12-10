@@ -16,6 +16,15 @@ log() { printf '[agent-oh] %s\n' "$*"; }
 EUID_NUM="$(id -u)"
 is_root() { [[ "$EUID_NUM" -eq 0 ]]; }
 
+# Writable HOME/XDG for host-uid conversations (image dirs may be 10001-owned).
+export HOME="${HOME:-/tmp/oh-home}"
+export XDG_CACHE_HOME="${XDG_CACHE_HOME:-${HOME}/.cache}"
+export XDG_DATA_HOME="${XDG_DATA_HOME:-${HOME}/.local/share}"
+export XDG_STATE_HOME="${XDG_STATE_HOME:-${HOME}/.local/state}"
+mkdir -p "$HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" \
+  "${XDG_CACHE_HOME}/1c-dev" 2>/dev/null || true
+log "uid=$EUID_NUM HOME=$HOME XDG_CACHE_HOME=$XDG_CACHE_HOME"
+
 # --- proxy / certs (never abort) ---
 if [[ -x /opt/1c-agent/scripts/apply-proxy.sh ]]; then
   # shellcheck disable=SC1091
@@ -83,9 +92,7 @@ if [[ "${SKIP_DISPLAY:-0}" != "1" ]]; then
 fi
 
 mkdir -p "$AGENT_WORKSPACE/project" 2>/dev/null || true
-# Never chown AGENT_WORKSPACE: it is a host git checkout bind-mount.
-# Recursive chown to openhands (10001) breaks host `git` (dubious ownership).
-# Write access for uid 10001 comes from POSIX ACL (openhands-init / grant-workspace-acl.sh).
+# Never chown AGENT_WORKSPACE: host git checkout bind-mount; conversation runs as OH_HOST_UID.
 
 # Git identity for local commits on the bind-mounted host checkout.
 # (No push from entrypoint. remote push stays a manual/host decision.)
@@ -115,9 +122,7 @@ export PATH="/opt/1cv8/current:/opt/1C/1CE/components/1cedtcli:/opt/1C/1CE/compo
 
 # Seed baked toolchain (md-reader/docs-facade/apache/…) into user cache.
 # Avoids Gradle into read-only site-packages (1CT014) and gcc build on every start.
-# Cache volume must be writable by uid 10001 (openhands-init chowns toolchain_cache).
-export XDG_CACHE_HOME="${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}"
-export XDG_DATA_HOME="${XDG_DATA_HOME:-${HOME:-/tmp}/.local/share}"
+# Cache volume must be writable by OH_HOST_UID (openhands-init chowns toolchain_cache).
 if [[ -x /opt/1c-agent/scripts/seed-toolchain-cache.sh ]]; then
   if /opt/1c-agent/scripts/seed-toolchain-cache.sh; then
     log "seed-toolchain ok (XDG_CACHE_HOME=$XDG_CACHE_HOME)"

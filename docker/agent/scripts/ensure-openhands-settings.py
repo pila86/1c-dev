@@ -484,87 +484,162 @@ def list_project_slugs() -> list[str]:
 def project_system_suffix(slug: str) -> str:
     return (
         f"You are working on project '{slug}'. "
-        f"The git checkout is mounted at /workspace (read-write). "
-        f"Do not access other host projects. "
-        f"For BSL Language Server MCP call register_workspace_folder("
-        f'"/workspaces/{slug}") before diagnostics.'
+        f"The git checkout is at /workspace/{slug} and /workspaces/{slug} "
+        f"(same tree; BSL LS path is /workspaces/{slug}). "
+        f"OH Files root is /workspace — open the '{slug}' folder. "
+        f"Do all edits under /workspace/{slug}. "
+        f"For BSL LS MCP: list_workspace_folders first; if missing, "
+        f'call register_workspace_folder("/workspaces/{slug}") before diagnostics.'
     )
 
 
-def ensure_project_agent_profiles() -> None:
-    """Create/update one agent profile per project slug under OH_WORKSPACES_ROOT."""
-    slugs = list_project_slugs()
-    if not slugs:
-        log("No project slugs to seed as agent profiles")
+def _profile_dict(payload: Any) -> dict[str, Any] | None:
+    if not isinstance(payload, dict):
+        return None
+    prof = payload.get("profile") if isinstance(payload.get("profile"), dict) else payload
+    return prof if isinstance(prof, dict) else None
+
+
+def is_seeded_project_agent_profile(prof: dict[str, Any]) -> bool:
+    """True for profiles created by ensure_project_agent_profiles (safe prune filter)."""
+    suffix = prof.get("system_message_suffix")
+    if not isinstance(suffix, str):
+        return False
+    return (
+        "You are working on project '" in suffix
+        and "BSL LS path is /workspaces/" in suffix
+    )
+
+
+def prune_stale_project_agent_profiles(keep: set[str]) -> None:
+    """Delete seeded project profiles whose slug is no longer in keep (never default)."""
+    keep = set(keep) | {"default"}
+    code, listing = api("GET", "/api/agent-profiles")
+    if code != 200 or not isinstance(listing, dict):
+        log(f"WARN: list agent-profiles for prune HTTP {code}: {listing}")
+        return
+    profiles = listing.get("profiles") or []
+    if not isinstance(profiles, list):
+        log("WARN: unexpected agent-profiles list shape; skip prune")
         return
 
-    code, detail = api("GET", "/api/agent-profiles/default")
-    base: dict[str, Any] = {}
-    if code == 200 and isinstance(detail, dict):
-        prof = detail.get("profile") if isinstance(detail.get("profile"), dict) else detail
-        if isinstance(prof, dict):
-            base = dict(prof)
-
-    wanted_condenser = desired_condenser()
-    for slug in slugs:
-        suffix = project_system_suffix(slug)
-        body: dict[str, Any] = {
-            "name": slug,
-            "agent_kind": base.get("agent_kind") or "openhands",
-            "llm_profile_ref": LLM_PROFILE_NAME,
-            "system_message_suffix": suffix,
-            "condenser": wanted_condenser,
-        }
-        for key in ("verification", "agent", "tools", "persona"):
-            if key in base and base[key] is not None:
-                body[key] = base[key]
-
-        # Idempotent: refresh suffix / llm ref / condenser if profile exists.
-        code_get, existing = api("GET", f"/api/agent-profiles/{slug}")
-        if code_get == 200 and isinstance(existing, dict):
-            cur = (
-                existing.get("profile")
-                if isinstance(existing.get("profile"), dict)
-                else existing
-            )
-            if isinstance(cur, dict):
-                merged = dict(cur)
-                merged["llm_profile_ref"] = LLM_PROFILE_NAME
-                merged["system_message_suffix"] = suffix
-                merged["name"] = slug
-                merged["condenser"] = wanted_condenser
-                body = merged
-
-        code_save, resp = api("POST", f"/api/agent-profiles/{slug}", body)
-        if code_save not in (200, 201):
-            log(f"ERROR: save agent-profile '{slug}' HTTP {code_save}: {resp}")
+    removed: list[str] = []
+    for entry in profiles:
+        if not isinstance(entry, dict):
             continue
-        log(f"Agent profile '{slug}' ready (workspace /workspaces/{slug})")
+        name = entry.get("name")
+        if not isinstance(name, str) or not name or name in keep:
+            continue
 
-    if OH_DEFAULT_PROJECT and OH_DEFAULT_PROJECT not in slugs:
-        log(
-            f"WARN: OH_DEFAULT_PROJECT={OH_DEFAULT_PROJECT!r} not in seeded slugs "
-            f"{slugs}"
-        )
-    log(f"OK: project agent profiles: {', '.join(slugs)}")
+        prof = _profile_dict(entry)
+        if prof is None or not is_seeded_project_agent_profile(prof):
+            # List entries are often summaries — fetch full profile for the marker.
+            code_get, detail = api("GET", f"/api/agent-profiles/{name}")
+            if code_get != 200:
+                continue
+            prof = _profile_dict(detail)
+            if prof is None or not is_seeded_project_agent_profile(prof):
+                continue
+
+        code_del, resp = api("DELETE", f"/api/agent-profiles/{name}")
+        if code_del in (200, 204):
+            removed.append(name)
+            log(f"Agent profile '{name}' removed (not in current project set)")
+        else:
+            log(f"WARN: delete agent-profile '{name}' HTTP {code_del}: {resp}")
+
+    if removed:
+        log(f"OK: pruned stale project agent profiles: {', '.join(removed)}")
+    else:
+        log("OK: no stale project agent profiles to prune")
+
+
+def ensure_project_agent_profiles() -> None:
+    """Create/update one agent profile per project slug; prune stale seeded ones."""
+    slugs = list_project_slugs()
+    keep = set(slugs)
+
+    if not slugs:
+        log("No project slugs to seed as agent profiles")
+    else:
+        code, detail = api("GET", "/api/agent-profiles/default")
+        base: dict[str, Any] = {}
+        if code == 200 and isinstance(detail, dict):
+            prof = _profile_dict(detail)
+            if prof is not None:
+                base = dict(prof)
+
+        wanted_condenser = desired_condenser()
+        for slug in slugs:
+            suffix = project_system_suffix(slug)
+            body: dict[str, Any] = {
+                "name": slug,
+                "agent_kind": base.get("agent_kind") or "openhands",
+                "llm_profile_ref": LLM_PROFILE_NAME,
+                "system_message_suffix": suffix,
+                "condenser": wanted_condenser,
+            }
+            for key in ("verification", "agent", "tools", "persona"):
+                if key in base and base[key] is not None:
+                    body[key] = base[key]
+
+            # Idempotent: refresh suffix / llm ref / condenser if profile exists.
+            code_get, existing = api("GET", f"/api/agent-profiles/{slug}")
+            if code_get == 200 and isinstance(existing, dict):
+                cur = _profile_dict(existing)
+                if cur is not None:
+                    merged = dict(cur)
+                    merged["llm_profile_ref"] = LLM_PROFILE_NAME
+                    merged["system_message_suffix"] = suffix
+                    merged["name"] = slug
+                    merged["condenser"] = wanted_condenser
+                    body = merged
+
+            code_save, resp = api("POST", f"/api/agent-profiles/{slug}", body)
+            if code_save not in (200, 201):
+                log(f"ERROR: save agent-profile '{slug}' HTTP {code_save}: {resp}")
+                continue
+            log(f"Agent profile '{slug}' ready (workspace /workspaces/{slug})")
+
+        if OH_DEFAULT_PROJECT and OH_DEFAULT_PROJECT not in slugs:
+            log(
+                f"WARN: OH_DEFAULT_PROJECT={OH_DEFAULT_PROJECT!r} not in seeded slugs "
+                f"{slugs}"
+            )
+        log(f"OK: project agent profiles: {', '.join(slugs)}")
+
+    prune_stale_project_agent_profiles(keep)
 
 
 def seed_mcp() -> None:
-    # OpenHands may spawn stdio MCP with a stripped env (no DISPLAY inherited).
+    # OpenHands may spawn stdio MCP with a stripped env (no DISPLAY / XDG inherited).
     # Designer /CheckModules needs DISPLAY even in batch (see ADR-030).
-    # Marker includes DISPLAY so older seeds without env are replaced on bootstrap.
+    # XDG_* must match docker-wrapper (/var/1c-agent/…) or test/tools miss user cache (1CT110).
+    # Marker includes XDG so older seeds without cache env are replaced on bootstrap.
     display = os.environ.get("DISPLAY", ":99")
+    xdg_cache = os.environ.get("XDG_CACHE_HOME", "/var/1c-agent/cache")
+    xdg_data = os.environ.get("XDG_DATA_HOME", "/var/1c-agent/share")
+    xdg_state = os.environ.get("XDG_STATE_HOME", "/tmp/oh-home/.local/state")
+    home = os.environ.get("HOME", "/tmp/oh-home")
+    mcp_env = {
+        "DISPLAY": display,
+        "HOME": home,
+        "XDG_CACHE_HOME": xdg_cache,
+        "XDG_DATA_HOME": xdg_data,
+        "XDG_STATE_HOME": xdg_state,
+    }
     upsert_mcp(
         "1c-dev",
         {
             "transport": "stdio",
-            "command": "1c-dev",
-            "args": ["mcp"],
-            "env": {"DISPLAY": display},
-            "description": "1c-dev toolchain MCP (stdio inside conversation /workspace)",
+            # Wrapper cds into /workspace/<slug> (MCP cwd is otherwise /workspace).
+            "command": "/opt/1c-agent/scripts/1c-dev-mcp.sh",
+            "args": [],
+            "env": mcp_env,
+            "description": "1c-dev toolchain MCP (stdio; project under /workspace/<slug>)",
             "enabled": True,
         },
-        f'"DISPLAY": "{display}"',
+        "1c-dev-mcp.sh",
     )
 
     mapping = {

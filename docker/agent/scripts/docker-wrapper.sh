@@ -1,19 +1,21 @@
 #!/usr/bin/env bash
 # Wrap docker CLI inside Agent Canvas. Docker conversation runtime uses an
-# isolated empty /workspace and the UI blocks host folders; replace that
-# bind with OH_WORKSPACES_ROOT/<agent-profile-slug> for 1c-agent-oh runs.
+# isolated empty /workspace (uploads, OH Files root). Keep that mount and nest the
+# checkout at /workspace/<slug> + /workspaces/<slug> (bsl-ls path parity).
 #
 # Also join the compose project network so conversation resolves sibling MCP
 # DNS names (bsl-ls, v8std, …).
 #
 # IMPORTANT: -v paths are resolved by the *host* dockerd via the mounted
 # socket. The path does NOT need to exist inside the Canvas container.
-# Newer dockerd rejects duplicate mount points — strip OH's /workspace first.
+# Do NOT strip OH's /workspace — Canvas uploads write to /workspace/<file>;
+# only the project bind is nested under /workspace/<slug>.
+#
+# Conversation runs as OH_HOST_UID:OH_HOST_GID so new files keep host ownership.
 set -euo pipefail
 
 REAL_DOCKER="${REAL_DOCKER:-/usr/bin/docker}"
 RESOLVE_PY="${OH_RESOLVE_WORKSPACE_PY:-/usr/local/bin/resolve-oh-workspace.py}"
-ENSURE_OVERLAY_SH="${OH_ENSURE_1C_DEV_OVERLAY_SH:-/usr/local/bin/ensure-oh-1c-dev-overlay.sh}"
 
 if [[ "${1:-}" != "run" ]]; then
   exec "$REAL_DOCKER" "$@"
@@ -25,8 +27,8 @@ CACHE_HOST="${OH_INJECT_TOOLCHAIN_CACHE_HOST:-}"
 SHARE_HOST="${OH_INJECT_TOOLS_SHARE_HOST:-}"
 # Compose project network (name: 1c-agent → 1c-agent_default)
 COMPOSE_NET="${OH_INJECT_COMPOSE_NETWORK:-1c-agent_default}"
-# Per-conversation .1c-dev overlay (default on). Set OH_1C_DEV_OVERLAY=0 to disable.
-OVERLAY_ENABLED="${OH_1C_DEV_OVERLAY:-1}"
+HOST_UID="${OH_HOST_UID:-}"
+HOST_GID="${OH_HOST_GID:-${OH_HOST_UID:-}}"
 
 ours=0
 for a in "$@"; do
@@ -42,6 +44,11 @@ fi
 # Nothing to inject → passthrough
 if [[ -z "$WORKSPACES_ROOT" && -z "$CACHE_HOST" && -z "$SHARE_HOST" && -z "$COMPOSE_NET" ]]; then
   exec "$REAL_DOCKER" "$@"
+fi
+
+if [[ -z "$HOST_UID" || -z "$HOST_GID" ]]; then
+  printf '[docker-wrapper] ERROR: OH_HOST_UID and OH_HOST_GID are required\n' >&2
+  exit 1
 fi
 
 # Canvas passes `-e OH_RUNTIME_LAUNCHED_PROFILE` *without* `=value`.
@@ -111,81 +118,52 @@ resolve_repo_host() {
   printf '%s/%s\n' "${WORKSPACES_ROOT%/}" "$def"
 }
 
-is_workspace_mount() {
-  local spec="$1"
-  case "$spec" in
-    *:/workspace | *:/workspace:*) return 0 ;;
-    *) return 1 ;;
-  esac
+# Canvas persistence is 10001-owned; conversation runs as host uid and must write
+# there. Chown this conversation's runtime-data tree before docker run.
+# Keep toolchain/share mounts OUTSIDE /var/openhands/.openhands so dockerd does
+# not create root-owned .cache/.local under Canvas persistence.
+# /rt/workspace is OH's empty Files root (uploads land here, not under <slug>).
+prepare_runtime_for_host_uid() {
+  local conv_id="$1"
+  local data_root="${OPENHANDS_DATA_DIR:-/home/openhands/.openhands}"
+  local rt="${data_root%/}/runtime-data/${conv_id}"
+  if [[ -z "$conv_id" ]]; then
+    printf '[docker-wrapper] WARN: no conv_id — skip runtime chown\n' >&2
+    return 0
+  fi
+  printf '[docker-wrapper] runtime chown %s:%s <- %s\n' \
+    "$HOST_UID" "$HOST_GID" "$rt" >&2
+  # Host dockerd resolves -v; create dirs + chown as root in a helper container.
+  if ! "$REAL_DOCKER" run --rm \
+    -v "${rt}:/rt" \
+    alpine:3.20 \
+    sh -c "mkdir -p /rt/persistence /rt/worktrees /rt/workspace && chown -R ${HOST_UID}:${HOST_GID} /rt"; then
+    printf '[docker-wrapper] ERROR: failed to prepare runtime dir %s\n' "$rt" >&2
+    return 1
+  fi
 }
 
 REPO_HOST=""
-OVERLAY_HOST=""
+REPO_SLUG=""
+PROFILE_ID="$(extract_launched_profile_id "$@" || true)"
+CONV_ID="$(extract_conversation_id_from_env "$@" || true)"
+printf '[docker-wrapper] resolve profile_id=%q conv_id=%q\n' \
+  "${PROFILE_ID:-}" "${CONV_ID:-}" >&2
 if [[ -n "$WORKSPACES_ROOT" ]]; then
-  PROFILE_ID="$(extract_launched_profile_id "$@" || true)"
-  CONV_ID="$(extract_conversation_id_from_env "$@" || true)"
-  printf '[docker-wrapper] resolve profile_id=%q conv_id=%q\n' \
-    "${PROFILE_ID:-}" "${CONV_ID:-}" >&2
   if ! REPO_HOST="$(resolve_repo_host "$PROFILE_ID" "$CONV_ID")"; then
     exit 1
   fi
-  # Per-chat .1c-dev: isolate runtime/publish/debug from shared checkout sources.
-  case "${OVERLAY_ENABLED}" in
-    0 | false | FALSE | no | NO | off | OFF) ;;
-    *)
-      if [[ -z "${CONV_ID:-}" ]]; then
-        printf '[docker-wrapper] WARN: OH_1C_DEV_OVERLAY on but no conv_id — shared .1c-dev\n' >&2
-      elif [[ ! -f "$ENSURE_OVERLAY_SH" ]]; then
-        printf '[docker-wrapper] WARN: ensure overlay script missing (%s)\n' \
-          "$ENSURE_OVERLAY_SH" >&2
-      else
-        slug="${REPO_HOST##*/}"
-        if OVERLAY_HOST="$(
-          bash "$ENSURE_OVERLAY_SH" \
-            --root "$WORKSPACES_ROOT" \
-            --slug "$slug" \
-            --conv-id "$CONV_ID" \
-            --repo "$REPO_HOST"
-        )"; then
-          OVERLAY_HOST="$(printf '%s' "$OVERLAY_HOST" | tr -d '\r' | tail -n 1)"
-        else
-          printf '[docker-wrapper] ERROR: ensure-oh-1c-dev-overlay failed\n' >&2
-          exit 1
-        fi
-      fi
-      ;;
-  esac
+  REPO_SLUG="${REPO_HOST##*/}"
 fi
-
-is_1c_dev_mount() {
-  local spec="$1"
-  case "$spec" in
-    *:/workspace/.1c-dev | *:/workspace/.1c-dev:*) return 0 ;;
-    *) return 1 ;;
-  esac
-}
+if ! prepare_runtime_for_host_uid "$CONV_ID"; then
+  exit 1
+fi
 
 out=()
 injected=0
 i=1
 while [[ $i -le $# ]]; do
   a="${!i}"
-  # Drop -v/--volume that already targets /workspace (OH empty runtime dir)
-  # or /workspace/.1c-dev (we inject our overlay).
-  if [[ "$a" == "-v" || "$a" == "--volume" ]]; then
-    next=$((i + 1))
-    if [[ $next -le $# ]] && is_workspace_mount "${!next}"; then
-      i=$((i + 2))
-      continue
-    fi
-    if [[ $next -le $# ]] && is_1c_dev_mount "${!next}"; then
-      i=$((i + 2))
-      continue
-    fi
-    out+=("$a" "${!next}")
-    i=$((i + 2))
-    continue
-  fi
   # Drop OH's --network so we can attach to the compose stack network.
   if [[ -n "$COMPOSE_NET" && ( "$a" == "--network" || "$a" == "--net" ) ]]; then
     i=$((i + 2))
@@ -196,6 +174,15 @@ while [[ $i -le $# ]]; do
     continue
   fi
   if [[ -n "$COMPOSE_NET" && "$a" == --net=* ]]; then
+    i=$((i + 1))
+    continue
+  fi
+  # Drop Canvas/image --user; we inject OH_HOST_UID:OH_HOST_GID.
+  if [[ "$a" == "-u" || "$a" == "--user" ]]; then
+    i=$((i + 2))
+    continue
+  fi
+  if [[ "$a" == -u* || "$a" == --user=* ]]; then
     i=$((i + 1))
     continue
   fi
@@ -217,22 +204,25 @@ while [[ $i -le $# ]]; do
     i=$((i + 1))
     continue
   fi
-  # Insert mounts / network immediately before the conversation image.
+  # Insert mounts / network / user immediately before the conversation image.
   if [[ "$injected" -eq 0 && "$a" == *"$IMAGE_RE"* && "$a" != -* ]]; then
+    printf '[docker-wrapper] --user %s:%s\n' "$HOST_UID" "$HOST_GID" >&2
+    out+=(--user "${HOST_UID}:${HOST_GID}")
     if [[ -n "$REPO_HOST" ]]; then
-      printf '[docker-wrapper] /workspace <- %s\n' "$REPO_HOST" >&2
+      printf '[docker-wrapper] /workspace/%s <- %s\n' "$REPO_SLUG" "$REPO_HOST" >&2
+      printf '[docker-wrapper] /workspaces/%s <- %s\n' "$REPO_SLUG" "$REPO_HOST" >&2
       out+=(
-        -v "${REPO_HOST}:/workspace"
-        -e "OH_PROJECT_SLUG=${REPO_HOST##*/}"
+        -v "${REPO_HOST}:/workspace/${REPO_SLUG}"
+        -v "${REPO_HOST}:/workspaces/${REPO_SLUG}"
+        -e "OH_PROJECT_SLUG=${REPO_SLUG}"
+        -e "AGENT_WORKSPACE=/workspace/${REPO_SLUG}"
+        -e "OH_HOST_UID=${HOST_UID}"
+        -e "OH_HOST_GID=${HOST_GID}"
         -e "GIT_AUTHOR_NAME=${GIT_AUTHOR_NAME:-OpenHands Agent}"
         -e "GIT_AUTHOR_EMAIL=${GIT_AUTHOR_EMAIL:-openhands@local}"
         -e "GIT_COMMITTER_NAME=${GIT_COMMITTER_NAME:-${GIT_AUTHOR_NAME:-OpenHands Agent}}"
         -e "GIT_COMMITTER_EMAIL=${GIT_COMMITTER_EMAIL:-${GIT_AUTHOR_EMAIL:-openhands@local}}"
       )
-      if [[ -n "$OVERLAY_HOST" ]]; then
-        printf '[docker-wrapper] /workspace/.1c-dev <- %s\n' "$OVERLAY_HOST" >&2
-        out+=(-v "${OVERLAY_HOST}:/workspace/.1c-dev")
-      fi
     fi
     if [[ -n "$CACHE_HOST" ]]; then
       # Host path or named volume (e.g. 1c-agent_toolchain_cache).
@@ -240,14 +230,15 @@ while [[ $i -le $# ]]; do
         mkdir -p "$CACHE_HOST" 2>/dev/null || true
       fi
       printf '[docker-wrapper] toolchain cache <- %s\n' "$CACHE_HOST" >&2
-      out+=(-v "${CACHE_HOST}:/var/openhands/.openhands/.cache/1c-dev")
+      # Outside Canvas persistence — avoids root-owned .cache under runtime-data.
+      out+=(-v "${CACHE_HOST}:/var/1c-agent/cache/1c-dev")
     fi
     if [[ -n "$SHARE_HOST" ]]; then
       if [[ "$SHARE_HOST" == /* ]]; then
         mkdir -p "$SHARE_HOST" 2>/dev/null || true
       fi
       printf '[docker-wrapper] tools share <- %s\n' "$SHARE_HOST" >&2
-      out+=(-v "${SHARE_HOST}:/var/openhands/.openhands/.local/share/1c-dev")
+      out+=(-v "${SHARE_HOST}:/var/1c-agent/share/1c-dev")
     fi
     if [[ -n "$COMPOSE_NET" ]]; then
       printf '[docker-wrapper] network <- %s\n' "$COMPOSE_NET" >&2
@@ -266,12 +257,17 @@ while [[ $i -le $# ]]; do
     # Chromium (BrowserToolSet): default 64MiB /dev/shm is too small → shm-size.
     # x11vnc listens on :5900 inside; publish with host port 0 so dockerd
     # assigns an ephemeral localhost port (see: docker port <ctr> 5900).
+    # HOME/XDG outside image 10001 home and outside Canvas persistence bind.
     printf '[docker-wrapper] ulimit memlock=-1 pids-limit=4096 shm-size=1g -p 127.0.0.1::5900\n' >&2
     out+=(
       --ulimit "memlock=-1"
       --pids-limit "4096"
       --shm-size "1g"
       -p "127.0.0.1::5900"
+      -e "HOME=/tmp/oh-home"
+      -e "XDG_CACHE_HOME=/var/1c-agent/cache"
+      -e "XDG_DATA_HOME=/var/1c-agent/share"
+      -e "XDG_STATE_HOME=/tmp/oh-home/.local/state"
       -e "OH_ENABLE_BROWSER=1"
       -e "ONEC_TOOLCHAIN_BAKE=${ONEC_TOOLCHAIN_BAKE:-/opt/1c-dev-cache/1c-dev}"
       -e "DISPLAY=${_display}"

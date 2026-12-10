@@ -21,7 +21,8 @@ mkdir -p distr/onec distr/edt
 # 3) конфиг
 cp docker/agent/.env.example docker/agent/.env
 # обязательное: HASP_SERVER_ADDR, OH_WORKSPACES_ROOT, OH_DEFAULT_PROJECT,
-#   OH_AGENT_HOST_DIR, LLM_BASE_URL + LLM_API_KEY, proxy/certs при необходимости
+#   OH_HOST_UID, OH_HOST_GID, OH_AGENT_HOST_DIR, LLM_BASE_URL + LLM_API_KEY,
+#   proxy/certs при необходимости
 mkdir -p "$OH_WORKSPACES_ROOT"   # клоны: $OH_WORKSPACES_ROOT/<slug>
 
 # 4) стек
@@ -30,13 +31,11 @@ docker compose -f docker/agent/compose.yml --env-file docker/agent/.env up -d
 
 Открой **http://127.0.0.1:3000/canvas**, выбери **agent profile** = slug проекта, новый чат.
 
-Данные Canvas — `/home/openhands/.openhands` (путь одинаковый на хосте и в контейнере).  
-`openhands-init` на каждом `up`: chown data/toolchain; на проектах — **restore owner** `OH_HOST_UID`/`OH_HOST_GID` (чтобы host `git` не ловил dubious ownership), затем **POSIX ACL** `u:10001:rwX` и `u:OH_HOST_UID:rwX` (default+access — агент пишет в ваши файлы, вы читаете файлы агента).  
-Conversation entrypoint **не** делает `chown` на `/workspace`.  
-Точечно без перезапуска стека: `./docker/agent/scripts/grant-workspace-acl.sh`.  
-Сброс:  
-`docker run --rm -v /home/openhands/.openhands:/data alpine sh -c 'rm -rf /data/* /data/.[!.]*'`  
-и снова `docker compose up -d` (init починит права).
+Данные Canvas — `OPENHANDS_DATA_DIR` (по умолчанию `/home/openhands/.openhands`, путь **одинаковый** на хосте и в контейнере — так требует docker.sock / OH runtime).  
+Владелец каталога и процесс Canvas/conversation — **`OH_HOST_UID`** (без ACL). Checkout’ы не chown’ятся.  
+Сброс: `docker run --rm -v "$OPENHANDS_DATA_DIR:/data" alpine sh -c 'rm -rf /data/* /data/.[!.]*'` + `compose up -d`.
+
+Миграция со старой схемы (ACL / overlay): при желании снять ACL с checkout’ов (`setfacl -Rb "$OH_WORKSPACES_ROOT/<slug>"`) и удалить устаревший `$OH_WORKSPACES_ROOT/.oh-runtime`.
 
 При старте `openhands-bootstrap` пишет в Settings: LLM provider/profile, MCP и **agent profile на каждый проект** под `OH_WORKSPACES_ROOT`.  
 Повтор: `docker compose … run --rm openhands-bootstrap`.
@@ -45,31 +44,22 @@ Conversation entrypoint **не** делает `chown` на `/workspace`.
 
 ```text
 OH_WORKSPACES_ROOT/
-  erp/          ← git clone
+  erp/          ← git clone (.1c-dev общий для чатов этого slug)
   zup/
-  .oh-runtime/  ← per-chat .1c-dev (не коммитить)
-    erp/<convid>/
 ```
 
 | UI | Runtime |
 |----|---------|
-| Agent profile `erp` | `$OH_WORKSPACES_ROOT/erp` → `/workspace` |
-| Agent profile `zup` | `$OH_WORKSPACES_ROOT/zup` → `/workspace` |
+| Agent profile `erp` | `$OH_WORKSPACES_ROOT/erp` → `/workspace/erp` и `/workspaces/erp` |
+| Agent profile `zup` | `$OH_WORKSPACES_ROOT/zup` → `/workspace/zup` и `/workspaces/zup` |
 | profile `default` | `$OH_WORKSPACES_ROOT/$OH_DEFAULT_PROJECT` |
 
 Параллельные чаты с разными профилями монтируют разные checkout’ы.  
+Чаты **одного** slug делят checkout и `.1c-dev` as-is.  
 Опционально `OH_PROJECT_SLUGS=erp,zup` — сидить только эти slug’и (иначе все подкаталоги с `.git`).
 
-### Overlay `.1c-dev` на чат
-
-По умолчанию (`OH_1C_DEV_OVERLAY=1`) каждый conversation получает **свой**  
-`$OH_WORKSPACES_ROOT/.oh-runtime/<slug>/<convid>` → `/workspace/.1c-dev`  
-(сид `project.yaml` / `tools.yaml` из checkout при первом старте; ИБ/publish/debug не шарятся).  
-Исходники и git checkout остаются общими между чатами одного профиля.  
-Выключить: `OH_1C_DEV_OVERLAY=0` (снова общий `.1c-dev` в checkout).
-
-Для BSL LS в профиле есть reminder: `register_workspace_folder("/workspaces/<slug>")`  
-(`bsl-ls` монтирует весь корень RO на `/workspaces`).
+Для BSL LS в профиле: `register_workspace_folder("/workspaces/<slug>")`  
+(`bsl-ls` монтирует весь корень RO на `/workspaces`; в чате тот же slug виден RW для паритета путей).
 
 ## Что в compose, а что нет
 
@@ -80,7 +70,7 @@ compose up
   ├─ openhands-bootstrap               ← сид LLM + MCP + project profiles
   └─ (chat) Canvas → docker run 1c-agent-oh
          ↑
-         docker-wrapper: profile → /workspace + mounts/сеть
+         docker-wrapper: /workspace/<slug> + /workspaces/<slug> + host uid
 ```
 
 **Чат не описан как service** — его стартует Canvas. Обход isolated workspace:
@@ -89,11 +79,14 @@ compose up
 
 | Inject | Откуда |
 |--------|--------|
-| `/workspace` RW | `OH_WORKSPACES_ROOT/<agent-profile>` (из `OH_RUNTIME_LAUNCHED_PROFILE`) |
-| `/workspace/.1c-dev` RW | `.oh-runtime/<slug>/<convid>` (`OH_1C_DEV_OVERLAY`, default on) |
+| `--user` | `OH_HOST_UID:OH_HOST_GID` (обязательны) |
+| `/workspace/<slug>` RW | `OH_WORKSPACES_ROOT/<slug>` (папка проекта внутри Files) |
+| `/workspaces/<slug>` RW | тот же checkout (паритет с bsl-ls) |
 | toolchain cache / tools share | `TOOLCHAIN_*` / `TOOLS_SHARE_*` |
 | `--network` | `OH_COMPOSE_NETWORK` (DNS → `bsl-ls`, …) |
 | entrypoint + scripts | `OH_AGENT_HOST_DIR` (без rebuild образа) |
+| `HOME` / `XDG_*` | `/tmp/oh-home` + cache/share в `/var/1c-agent/*` (не под persistence Canvas) |
+| runtime-data chown | wrapper → `OH_HOST_UID` на `runtime-data/<convid>` до старта чата |
 | `DISPLAY` | `:99` (Xvfb в entrypoint; нужен `1cv8` /CheckModules) |
 | `--ulimit memlock=-1` | нужен `publish.up` / ibsrv (иначе mlock → core dump) |
 | `--pids-limit 4096` | ibsrv пул потоков × CPU; default 512 → core dump |
@@ -213,8 +206,8 @@ docker build -t 1c-agent-oh:8.5.1-edt2026.2 \
 | `OH_WORKSPACES_ROOT` | корень host-checkout’ов |
 | `OH_DEFAULT_PROJECT` | slug для profile `default` |
 | `OH_PROJECT_SLUGS` | опц. allowlist профилей |
-| `OH_HOST_UID` / `OH_HOST_GID` | владелец checkout + ACL на хосте (`id -u` / `id -g`) |
-| `OH_1C_DEV_OVERLAY` | `1` (default) — свой `.1c-dev` на чат; `0` — общий из checkout |
+| `OH_HOST_UID` / `OH_HOST_GID` | **обязательны** — uid Canvas + conversation (`id -u` / `id -g`) |
+| `OPENHANDS_DATA_DIR` | persistence Canvas; path identity host↔container |
 | `OH_AGENT_HOST_DIR` | abs path `docker/agent` для bind entrypoint/scripts |
 | `OH_COMPOSE_NETWORK` | сеть стека для conversation |
 | `LLM_*` | сид provider + profile (210k/32k — клиентские капы) |
