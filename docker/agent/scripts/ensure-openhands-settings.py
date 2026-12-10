@@ -484,10 +484,10 @@ def list_project_slugs() -> list[str]:
 def project_system_suffix(slug: str) -> str:
     return (
         f"You are working on project '{slug}'. "
-        f"The git checkout is at /workspace/{slug} and /workspaces/{slug} "
-        f"(same tree; BSL LS path is /workspaces/{slug}). "
-        f"OH Files root is /workspace — open the '{slug}' folder. "
+        f"Conversation working directory is /workspace/{slug} "
+        f"(git checkout; same tree as /workspaces/{slug}). "
         f"Do all edits under /workspace/{slug}. "
+        f"Parent /workspace is not the repository root. "
         f"For BSL LS MCP: list_workspace_folders first; if missing, "
         f'call register_workspace_folder("/workspaces/{slug}") before diagnostics.'
     )
@@ -507,7 +507,11 @@ def is_seeded_project_agent_profile(prof: dict[str, Any]) -> bool:
         return False
     return (
         "You are working on project '" in suffix
-        and "BSL LS path is /workspaces/" in suffix
+        and (
+            "register_workspace_folder(\"/workspaces/" in suffix
+            # Legacy marker from earlier nested-workspace wording.
+            or "BSL LS path is /workspaces/" in suffix
+        )
     )
 
 
@@ -599,7 +603,10 @@ def ensure_project_agent_profiles() -> None:
             if code_save not in (200, 201):
                 log(f"ERROR: save agent-profile '{slug}' HTTP {code_save}: {resp}")
                 continue
-            log(f"Agent profile '{slug}' ready (workspace /workspaces/{slug})")
+            log(
+                f"Agent profile '{slug}' ready "
+                f"(working_dir /workspace/{slug}, BSL /workspaces/{slug})"
+            )
 
         if OH_DEFAULT_PROJECT and OH_DEFAULT_PROJECT not in slugs:
             log(
@@ -632,14 +639,17 @@ def seed_mcp() -> None:
         "1c-dev",
         {
             "transport": "stdio",
-            # Wrapper cds into /workspace/<slug> (MCP cwd is otherwise /workspace).
+            # Wrapper keeps cwd = conversation project (/workspace/<slug>).
             "command": "/opt/1c-agent/scripts/1c-dev-mcp.sh",
             "args": [],
             "env": mcp_env,
-            "description": "1c-dev toolchain MCP (stdio; project under /workspace/<slug>)",
+            "description": (
+                "1c-dev toolchain MCP (stdio; cwd /workspace/<slug> = git checkout)"
+            ),
             "enabled": True,
         },
-        "1c-dev-mcp.sh",
+        # Marker: force refresh when cwd contract changes.
+        "cwd /workspace/<slug> = git checkout",
     )
 
     mapping = {

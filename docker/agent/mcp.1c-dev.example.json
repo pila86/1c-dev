@@ -1,9 +1,9 @@
 {
   "transport": "stdio",
-  "command": "1c-dev",
-  "args": ["mcp"],
+  "command": "/opt/1c-agent/scripts/1c-dev-mcp.sh",
+  "args": [],
   "env": {
     "DISPLAY": ":99"
   },
-  "description": "1c-dev toolchain MCP (stdio inside conversation /workspace)"
+  "description": "1c-dev toolchain MCP (stdio; cwd /workspace/<slug> = git checkout)"
 }

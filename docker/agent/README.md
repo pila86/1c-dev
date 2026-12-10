@@ -58,6 +58,8 @@ OH_WORKSPACES_ROOT/
 Чаты **одного** slug делят checkout и `.1c-dev` as-is.  
 Опционально `OH_PROJECT_SLUGS=erp,zup` — сидить только эти slug’и (иначе все подкаталоги с `.git`).
 
+**Working directory** чата = `/workspace/<slug>` (git checkout). Canvas по умолчанию шлёт `/workspace`; `oh-workdir-proxy` в conversation переписывает create на `/workspace/<slug>`, wrapper ставит `--workdir` туда же. Панель Commits / Files и stdio `1c-dev` MCP смотрят в checkout. Пустой OH-маунт `/workspace` сохраняется (nested bind); вложения Canvas после смены `working_dir` могут оказаться уже внутри `<slug>` — не коммить их случайно.
+
 Для BSL LS в профиле: `register_workspace_folder("/workspaces/<slug>")`  
 (`bsl-ls` монтирует весь корень RO на `/workspaces`; в чате тот же slug виден RW для паритета путей).
 
@@ -80,6 +82,7 @@ compose up
 | Inject | Откуда |
 |--------|--------|
 | `--user` | `OH_HOST_UID:OH_HOST_GID` (обязательны) |
+| `--workdir` | `/workspace/<slug>` (+ `oh-workdir-proxy` для `working_dir`) |
 | `/workspace/<slug>` RW | `OH_WORKSPACES_ROOT/<slug>` (папка проекта внутри Files) |
 | `/workspaces/<slug>` RW | тот же checkout (паритет с bsl-ls) |
 | toolchain cache / tools share | `TOOLCHAIN_*` / `TOOLS_SHARE_*` |

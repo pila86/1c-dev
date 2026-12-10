@@ -19,7 +19,7 @@ Usage:
   resolve-oh-workspace.py --conversation-id <uuid>
   resolve-oh-workspace.py <conversation-id>   # legacy
 
-Stdout: absolute host path to mount at /workspace
+Stdout: absolute host path to mount at /workspace/<slug> (and /workspaces/<slug>)
 """
 from __future__ import annotations
 

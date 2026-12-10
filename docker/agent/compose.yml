@@ -11,6 +11,7 @@
 # Conversation containers are NOT listed below — Canvas starts them via docker.sock.
 # scripts/docker-wrapper.sh (mounted as /usr/local/bin/docker) injects on docker run:
 #   keep OH empty /workspace (uploads), nest checkout at /workspace/<slug> + /workspaces/<slug>,
+#   --workdir /workspace/<slug> + oh-workdir-proxy (Canvas working_dir rewrite),
 #   --user OH_HOST_UID:OH_HOST_GID, toolchain cache/share, --network, entrypoint/scripts.
 # See README.
 
@@ -402,6 +403,7 @@ services:
       XDG_STATE_HOME: /tmp/oh-home/.local/state
       AGENT_WORKSPACE: /workspace/${OH_DEFAULT_PROJECT}
       OH_PROJECT_SLUG: ${OH_DEFAULT_PROJECT}
+      OH_WORKDIR_PROXY: "1"
       OH_HOST_UID: ${OH_HOST_UID:-}
       OH_HOST_GID: ${OH_HOST_GID:-}
       HTTP_PROXY: ${HTTP_PROXY:-}
@@ -417,6 +419,7 @@ services:
       GIT_AUTHOR_EMAIL: ${GIT_AUTHOR_EMAIL:-openhands@local}
       GIT_COMMITTER_NAME: ${GIT_AUTHOR_NAME:-OpenHands Agent}
       GIT_COMMITTER_EMAIL: ${GIT_AUTHOR_EMAIL:-openhands@local}
+    working_dir: /workspace/${OH_DEFAULT_PROJECT}
     ports:
       - "${SANDBOX_PORT:-18000}:8000"
       - "${VNC_PORT:-5901}:5900"

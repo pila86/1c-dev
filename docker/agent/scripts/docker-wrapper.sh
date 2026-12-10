@@ -3,6 +3,9 @@
 # isolated empty /workspace (uploads, OH Files root). Keep that mount and nest the
 # checkout at /workspace/<slug> + /workspaces/<slug> (bsl-ls path parity).
 #
+# Conversation working_dir is rewritten to /workspace/<slug> by oh-workdir-proxy
+# (Canvas still sends /workspace). --workdir matches that for process cwd / MCP.
+#
 # Also join the compose project network so conversation resolves sibling MCP
 # DNS names (bsl-ls, v8std, …).
 #
@@ -186,6 +189,15 @@ while [[ $i -le $# ]]; do
     i=$((i + 1))
     continue
   fi
+  # Drop Canvas --workdir / -w; we set --workdir /workspace/<slug>.
+  if [[ "$a" == "-w" || "$a" == "--workdir" ]]; then
+    i=$((i + 2))
+    continue
+  fi
+  if [[ "$a" == -w* || "$a" == --workdir=* ]]; then
+    i=$((i + 1))
+    continue
+  fi
   # Canvas often launches with OH_ENABLE_BROWSER=0 (Settings → Runtime
   # container_browser off, or per-conversation option). Strip it; we force 1
   # below so BrowserToolSet registers when Chrome is in the image.
@@ -214,8 +226,10 @@ while [[ $i -le $# ]]; do
       out+=(
         -v "${REPO_HOST}:/workspace/${REPO_SLUG}"
         -v "${REPO_HOST}:/workspaces/${REPO_SLUG}"
+        --workdir "/workspace/${REPO_SLUG}"
         -e "OH_PROJECT_SLUG=${REPO_SLUG}"
         -e "AGENT_WORKSPACE=/workspace/${REPO_SLUG}"
+        -e "OH_WORKDIR_PROXY=1"
         -e "OH_HOST_UID=${HOST_UID}"
         -e "OH_HOST_GID=${HOST_GID}"
         -e "GIT_AUTHOR_NAME=${GIT_AUTHOR_NAME:-OpenHands Agent}"

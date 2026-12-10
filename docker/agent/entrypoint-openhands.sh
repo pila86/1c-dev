@@ -91,8 +91,17 @@ if [[ "${SKIP_DISPLAY:-0}" != "1" ]]; then
   fi
 fi
 
-mkdir -p "$AGENT_WORKSPACE/project" 2>/dev/null || true
+# AGENT_WORKSPACE is the nested host checkout (/workspace/<slug>). Do not mkdir
+# under it (would pollute the git tree). Empty OH Files root stays /workspace.
 # Never chown AGENT_WORKSPACE: host git checkout bind-mount; conversation runs as OH_HOST_UID.
+if [[ -n "${OH_PROJECT_SLUG:-}" && "$AGENT_WORKSPACE" == "/workspace" ]]; then
+  if [[ -d "/workspace/${OH_PROJECT_SLUG}" ]]; then
+    export AGENT_WORKSPACE="/workspace/${OH_PROJECT_SLUG}"
+  fi
+fi
+if [[ -d "$AGENT_WORKSPACE" ]]; then
+  cd "$AGENT_WORKSPACE" 2>/dev/null || true
+fi
 
 # Git identity for local commits on the bind-mounted host checkout.
 # (No push from entrypoint. remote push stays a manual/host decision.)
@@ -169,7 +178,55 @@ if [[ ${#args[@]} -eq 0 ]]; then
   args=(--host 0.0.0.0 --port "$OH_PORT")
 fi
 
+# Canvas always creates conversations with working_dir=/workspace. When the
+# checkout is nested at /workspace/<slug>, rewrite create-conversation through
+# oh-workdir-proxy and bind agent-server to an internal port.
+use_workdir_proxy=0
+upstream_port=""
+if [[ "${OH_WORKDIR_PROXY:-1}" == "1" \
+  && -f /opt/1c-agent/scripts/oh-workdir-proxy.py \
+  && -n "${AGENT_WORKSPACE:-}" \
+  && "$AGENT_WORKSPACE" != "/workspace" \
+  && -d "$AGENT_WORKSPACE" ]]; then
+  use_workdir_proxy=1
+  upstream_port="${OH_UPSTREAM_PORT:-$((OH_PORT + 1))}"
+  rewritten_args=()
+  i=0
+  while [[ $i -lt ${#args[@]} ]]; do
+    a="${args[$i]}"
+    if [[ "$a" == "--port" && $((i + 1)) -lt ${#args[@]} ]]; then
+      rewritten_args+=(--port "$upstream_port")
+      i=$((i + 2))
+      continue
+    fi
+    if [[ "$a" == --port=* ]]; then
+      rewritten_args+=("--port=${upstream_port}")
+      i=$((i + 1))
+      continue
+    fi
+    # Proxy listens publicly; agent-server stays on loopback.
+    if [[ "$a" == "--host" && $((i + 1)) -lt ${#args[@]} ]]; then
+      rewritten_args+=(--host 127.0.0.1)
+      i=$((i + 2))
+      continue
+    fi
+    if [[ "$a" == --host=* ]]; then
+      rewritten_args+=(--host=127.0.0.1)
+      i=$((i + 1))
+      continue
+    fi
+    rewritten_args+=("$a")
+    i=$((i + 1))
+  done
+  args=("${rewritten_args[@]}")
+fi
+
 log "Starting openhands-agent-server as uid=$EUID_NUM: ${args[*]}"
+if [[ "$use_workdir_proxy" -eq 1 ]]; then
+  log "workdir-proxy: :${OH_PORT} → 127.0.0.1:${upstream_port} (project=${AGENT_WORKSPACE})"
+  python3 /opt/1c-agent/scripts/oh-workdir-proxy.py "$OH_PORT" "$upstream_port" \
+    >/tmp/oh-workdir-proxy.log 2>&1 &
+fi
 if is_root && command -v runuser >/dev/null 2>&1 && id "$OH_USERNAME" >/dev/null 2>&1; then
   exec runuser -u "$OH_USERNAME" -- /usr/local/bin/openhands-agent-server "${args[@]}"
 fi
