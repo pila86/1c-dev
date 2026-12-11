@@ -471,8 +471,9 @@ def list_project_slugs() -> list[str]:
             continue
         if allow is not None and name not in allow:
             continue
-        # Prefer real checkouts; still allow allowlisted dirs without .git.
-        if allow is None and not os.path.isdir(os.path.join(path, ".git")):
+        # Prefer real checkouts / worktrees (.git dir or file); allowlist may omit .git.
+        git_meta = os.path.join(path, ".git")
+        if allow is None and not (os.path.isdir(git_meta) or os.path.isfile(git_meta)):
             continue
         if name == "default":
             log("WARN: skip project dir named 'default' (reserved agent profile)")

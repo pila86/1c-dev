@@ -6,7 +6,8 @@ set -euo pipefail
 
 is_project_dir() {
   local d="${1%/}"
-  [[ -f "${d}/.1c-dev/project.yaml" || -d "${d}/.git" ]]
+  # .git may be a file (git worktree) or a directory (normal checkout).
+  [[ -f "${d}/.1c-dev/project.yaml" || -e "${d}/.git" ]]
 }
 
 pick_project() {

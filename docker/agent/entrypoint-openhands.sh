@@ -119,7 +119,7 @@ if command -v git >/dev/null 2>&1; then
   export GIT_COMMITTER_NAME="${GIT_COMMITTER_NAME:-$GIT_AUTHOR_NAME}"
   export GIT_COMMITTER_EMAIL="${GIT_COMMITTER_EMAIL:-$GIT_AUTHOR_EMAIL}"
 fi
-if [[ -d "${AGENT_WORKSPACE}/.git" ]]; then
+if [[ -e "${AGENT_WORKSPACE}/.git" ]]; then
   log "workspace git: $(git -C "$AGENT_WORKSPACE" rev-parse --abbrev-ref HEAD 2>/dev/null || echo '?') @ $(git -C "$AGENT_WORKSPACE" remote get-url origin 2>/dev/null || echo 'no-origin')"
 fi
 
