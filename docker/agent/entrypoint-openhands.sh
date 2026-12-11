@@ -164,7 +164,8 @@ if [[ "${MCP_LOCAL_FORWARD:-1}" == "1" && -f /opt/1c-agent/scripts/mcp-local-for
   fi
 fi
 
-# Sibling MCP live in compose (bsl-ls / v8std / mcp-atlassian) — no in-container tools bootstrap.
+# Sibling MCP live in compose (bsl-ls / v8std / mcp-atlassian / bsl-search) — no in-container tools bootstrap.
+# bsl-search: Settings URL is http://bsl-search:8000/mcp (compose DNS, no host publish / no forwarder).
 # Optional doctor gate (default off for OH — slow); set SKIP_DOCTOR=0 to enable.
 if [[ "${SKIP_DOCTOR:-1}" != "1" ]] && command -v 1c-dev >/dev/null 2>&1; then
   log "Running 1c-dev doctor"

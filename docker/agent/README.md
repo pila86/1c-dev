@@ -69,6 +69,7 @@ OH_WORKSPACES_ROOT/
 compose up
   ├─ openhands (Canvas, host network, docker.sock)
   ├─ bsl-ls / v8std-* / mcp-atlassian   ← sibling MCP
+  ├─ (--profile mcp-search) bsl-search-es / api / mcp / index
   ├─ openhands-bootstrap               ← сид LLM + MCP + project profiles
   └─ (chat) Canvas → docker run 1c-agent-oh
          ↑
@@ -170,7 +171,32 @@ LLM_MAX_OUTPUT_TOKENS=32000
 | `bsl-ls` | `http://127.0.0.1:${BSLLS_MCP_PORT}/mcp` (default 18767) | root → `/workspaces` |
 | `v8std-mcp` | `http://127.0.0.1:${V8STD_MCP_PORT}/mcp` (default 18766) | + `v8std-site` |
 | `mcp-atlassian` | `http://127.0.0.1:${MCP_ATLASSIAN_PORT}/mcp` (default 18768) | Jira/Confluence |
+| `bsl-search` | `http://bsl-search:8000/mcp` | `--profile mcp-search`; только compose DNS, без publish |
 | `1c-dev` | stdio `1c-dev mcp` | внутри conversation; bootstrap сидит `env.DISPLAY=:99` (stdio MCP часто без наследования env) |
+
+### bsl-search (опционально)
+
+Тяжёлый sibling: Elasticsearch (~3 g) + search-api + MCP + one-shot index (HF corpus ~1.4 g при первом запуске).
+
+```bash
+# .env
+MCP_HTTP_SERVERS=bsl-ls,v8std,atlassian,bsl-search
+MCP_BSL_SEARCH_URL=http://bsl-search:8000/mcp
+# опц. готовый корпус: BSL_SEARCH_CORPUS_HOST=~/.local/share/1c-dev/data/bsl-search
+
+docker compose -f docker/agent/compose.yml --env-file docker/agent/.env \
+  --profile mcp-search up -d --build
+docker compose -f docker/agent/compose.yml --env-file docker/agent/.env \
+  run --rm openhands-bootstrap
+# новый чат в Canvas
+```
+
+Порты на хост **не** публикуются: чат ходит по `OH_COMPOSE_NETWORK` (`bsl-search` / `search-api` / `elasticsearch`).  
+Canvas UI Test с host network DNS не резолвит — красный Test нормален; в conversation работает.  
+Индекс: `bsl-search-index` грузит BM25 в ES (skip, если docs уже есть).  
+`BSL_SEARCH_REINDEX=1` — принудительный re-bulk.  
+Образы api/mcp собираются из git pin (`catalog/bsl-search/tool.yaml`) или `BSL_SEARCH_UPSTREAM=/path/to/clone`.  
+Параллельный host `1c-dev services up bsl-search` не мешает по портам (OH-стек без publish).
 
 UI **Test connection** для stdio часто красный (в Canvas нет бинаря `1c-dev`) — нормально.  
 Не добавляй в UI STDIO `uvx mcp-atlassian` — в sandbox нет `uvx`/creds.  

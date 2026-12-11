@@ -259,7 +259,7 @@ while [[ $i -le $# ]]; do
       out+=(--network "$COMPOSE_NET")
     fi
     # Sibling MCP live in compose. NO_PROXY: Settings 127.0.0.1 + compose DNS.
-    _no_proxy="${NO_PROXY:-localhost,127.0.0.1,::1,.local,host.docker.internal,bsl-ls,v8std-mcp,v8std,v8std-site,mcp,mcp-atlassian}"
+    _no_proxy="${NO_PROXY:-localhost,127.0.0.1,::1,.local,host.docker.internal,bsl-ls,v8std-mcp,v8std,v8std-site,mcp,mcp-atlassian,bsl-search,search-api,elasticsearch}"
     # Runtime proxy from Canvas/compose (.env) — not from image bake.
     _http_proxy="${HTTP_PROXY:-${http_proxy:-}}"
     _https_proxy="${HTTPS_PROXY:-${https_proxy:-${_http_proxy}}}"

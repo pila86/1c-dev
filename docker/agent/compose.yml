@@ -84,10 +84,10 @@ services:
       ORG_CERTS_DIR: /certs
       HTTP_PROXY: ${HTTP_PROXY:-}
       HTTPS_PROXY: ${HTTPS_PROXY:-}
-      NO_PROXY: ${NO_PROXY:-localhost,127.0.0.1,::1,.local,host.docker.internal,bsl-ls,v8std-mcp,v8std,v8std-site,mcp,mcp-atlassian,192.168.0.0/16}
+      NO_PROXY: ${NO_PROXY:-localhost,127.0.0.1,::1,.local,host.docker.internal,bsl-ls,v8std-mcp,v8std,v8std-site,mcp,mcp-atlassian,bsl-search,search-api,elasticsearch,192.168.0.0/16}
       http_proxy: ${HTTP_PROXY:-}
       https_proxy: ${HTTPS_PROXY:-}
-      no_proxy: ${NO_PROXY:-localhost,127.0.0.1,::1,.local,host.docker.internal,bsl-ls,v8std-mcp,v8std,v8std-site,mcp,mcp-atlassian,192.168.0.0/16}
+      no_proxy: ${NO_PROXY:-localhost,127.0.0.1,::1,.local,host.docker.internal,bsl-ls,v8std-mcp,v8std,v8std-site,mcp,mcp-atlassian,bsl-search,search-api,elasticsearch,192.168.0.0/16}
       # Bind-mount host entrypoint/scripts into conversations (no OH image rebuild).
       OH_INJECT_OH_ENTRYPOINT: ${OH_AGENT_HOST_DIR:-}/entrypoint-openhands.sh
       OH_INJECT_OH_SCRIPTS: ${OH_AGENT_HOST_DIR:-}/scripts
@@ -306,7 +306,11 @@ services:
       start_period: 60s
       retries: 5
 
-  # Optional: heavy Elasticsearch + bsl-search (profile mcp-search).
+  # Optional: Elasticsearch + search-api + MCP + index (profile mcp-search).
+  # Heavy: ~3g RAM ES + HF corpus ~1.4g on first index. Pin = catalog/bsl-search/tool.yaml.
+  #   docker compose -f docker/agent/compose.yml --env-file docker/agent/.env \
+  #     --profile mcp-search up -d --build
+  # Then: MCP_HTTP_SERVERS=…,bsl-search + openhands-bootstrap + new chat.
   bsl-search-es:
     profiles: ["mcp-search"]
     image: ${BSL_SEARCH_ES_IMAGE:-docker.elastic.co/elasticsearch/elasticsearch:8.15.3}
@@ -315,19 +319,165 @@ services:
       - discovery.type=single-node
       - xpack.security.enabled=false
       - xpack.security.http.ssl.enabled=false
-      - ES_JAVA_OPTS=${BSL_SEARCH_ES_JAVA_OPTS:--Xms1g -Xmx1g}
+      - ES_JAVA_OPTS=${BSL_SEARCH_ES_JAVA_OPTS:--Xms2g -Xmx2g}
       - cluster.routing.allocation.disk.threshold_enabled=false
     volumes:
       - bsl_search_es_data:/usr/share/elasticsearch/data
+    # No host ports — OH conversation reaches ES only via compose DNS.
     networks:
       default:
         aliases: [elasticsearch]
-    mem_limit: ${BSL_SEARCH_ES_MEM_LIMIT:-2g}
+    mem_limit: ${BSL_SEARCH_ES_MEM_LIMIT:-3g}
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:9200 >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 40s
 
-  # Placeholder note: full bsl-search app needs build from catalog upstream.
-  # Enable profile after `1c-dev tools install bsl-search` and wire build context
-  # if you need it; MCP URL seed is optional via MCP_HTTP_SERVERS=…,bsl-search.
+  bsl-search-api:
+    profiles: ["mcp-search"]
+    image: ${BSL_SEARCH_API_IMAGE:-1c-bsl-search-api:local}
+    build:
+      # Override with local clone (e.g. after 1c-dev tools install bsl-search).
+      context: ${BSL_SEARCH_UPSTREAM:-https://github.com/axel-avb/mcp-bsl-search.git#2d0ffe75e1aefa985cff1760071ba46652e6acf0}
+      dockerfile: search_api/Dockerfile
+    container_name: 1c-bsl-search-api
+    depends_on:
+      bsl-search-es:
+        condition: service_healthy
+    environment:
+      ELASTICSEARCH_URL: http://elasticsearch:9200/
+      ELASTICSEARCH_HOST: elasticsearch
+      ELASTICSEARCH_PORT: "9200"
+      ELASTICSEARCH_INDEX: ${ELASTICSEARCH_INDEX:-bsl-methods}
+      ELASTICSEARCH_KNOWLEDGE_INDEX: ${ELASTICSEARCH_KNOWLEDGE_INDEX:-bsl-knowledge}
+      ELASTICSEARCH_API_KEY: ${ELASTICSEARCH_API_KEY:-}
+      EMBEDDING_URL: ${EMBEDDING_URL:-}
+      RERANKER_URL: ${RERANKER_URL:-}
+      EMBEDDING_KEY: ${EMBEDDING_KEY:-}
+      RERANKER_KEY: ${RERANKER_KEY:-}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-}
+      RERANKER_MODEL: ${RERANKER_MODEL:-}
+      LOG_LEVEL: ${BSL_SEARCH_LOG_LEVEL:-ERROR}
+      HTTP_PROXY: ${HTTP_PROXY:-}
+      HTTPS_PROXY: ${HTTPS_PROXY:-}
+      # Sibling DNS must stay before ${NO_PROXY} — user .env often omits them.
+      NO_PROXY: elasticsearch,search-api,bsl-search,${NO_PROXY:-localhost,127.0.0.1,::1,.local}
+      http_proxy: ${HTTP_PROXY:-}
+      https_proxy: ${HTTPS_PROXY:-}
+      no_proxy: elasticsearch,search-api,bsl-search,${NO_PROXY:-localhost,127.0.0.1,::1,.local}
+    # No host ports — internal only (search-api:8080).
+    networks:
+      default:
+        aliases: [search-api]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=5)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  bsl-search:
+    profiles: ["mcp-search"]
+    image: ${BSL_SEARCH_MCP_IMAGE:-1c-bsl-search-mcp:local}
+    build:
+      context: ${BSL_SEARCH_UPSTREAM:-https://github.com/axel-avb/mcp-bsl-search.git#2d0ffe75e1aefa985cff1760071ba46652e6acf0}
+      dockerfile: mcp_server/Dockerfile
+    container_name: 1c-bsl-search
+    depends_on:
+      bsl-search-api:
+        condition: service_healthy
+    environment:
+      ELASTICSEARCH_URL: http://elasticsearch:9200/
+      ELASTICSEARCH_HOST: elasticsearch
+      ELASTICSEARCH_PORT: "9200"
+      ELASTICSEARCH_INDEX: ${ELASTICSEARCH_INDEX:-bsl-methods}
+      SEARCH_API_URL: http://search-api:8080
+      LOG_LEVEL: ${BSL_SEARCH_LOG_LEVEL:-ERROR}
+      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:-}
+      HTTP_PROXY: ${HTTP_PROXY:-}
+      HTTPS_PROXY: ${HTTPS_PROXY:-}
+      NO_PROXY: search-api,elasticsearch,bsl-search,${NO_PROXY:-localhost,127.0.0.1,::1,.local}
+      http_proxy: ${HTTP_PROXY:-}
+      https_proxy: ${HTTPS_PROXY:-}
+      no_proxy: search-api,elasticsearch,bsl-search,${NO_PROXY:-localhost,127.0.0.1,::1,.local}
+    # No host ports — conversation uses http://bsl-search:8000/mcp (compose DNS).
+    # Canvas UI Test (host network) cannot resolve this name — expected.
+    networks:
+      default:
+        aliases: [bsl-search]
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import socket; s=socket.create_connection(('127.0.0.1', 8000), 5); s.close()",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  # One-shot index load (A). Skip if ES already has docs. Optional host corpus (B):
+  #   BSL_SEARCH_CORPUS_HOST=~/.local/share/1c-dev/data/bsl-search
+  bsl-search-index:
+    profiles: ["mcp-search"]
+    image: ${BSL_SEARCH_INDEX_IMAGE:-python:3.12-slim}
+    container_name: 1c-bsl-search-index
+    depends_on:
+      bsl-search-es:
+        condition: service_healthy
+    environment:
+      ES_URL: http://elasticsearch:9200
+      ELASTICSEARCH_INDEX: ${ELASTICSEARCH_INDEX:-bsl-methods}
+      ELASTICSEARCH_API_KEY: ${ELASTICSEARCH_API_KEY:-}
+      CORPUS_DIR: /data
+      # Prefer host RO mount; fall back to volume path after HF download.
+      CORPUS_JSONL: ${BSL_SEARCH_CORPUS_JSONL:-/host-corpus/units_curated.normalized.jsonl}
+      BSL_SEARCH_REINDEX: ${BSL_SEARCH_REINDEX:-0}
+      HF_TOKEN: ${HF_TOKEN:-}
+      HTTP_PROXY: ${HTTP_PROXY:-}
+      HTTPS_PROXY: ${HTTPS_PROXY:-}
+      NO_PROXY: elasticsearch,${NO_PROXY:-localhost,127.0.0.1,::1,.local}
+      http_proxy: ${HTTP_PROXY:-}
+      https_proxy: ${HTTPS_PROXY:-}
+      no_proxy: elasticsearch,${NO_PROXY:-localhost,127.0.0.1,::1,.local}
+    volumes:
+      - bsl_search_corpus:/data
+      # Optional host corpus (B): dir with units_curated.normalized.jsonl
+      # BSL_SEARCH_CORPUS_HOST=~/.local/share/1c-dev/data/bsl-search
+      - ${BSL_SEARCH_CORPUS_HOST:-./bsl-search-corpus}:/host-corpus:ro
+      - ./scripts/bsl-search-index.py:/index.py:ro
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        if [ -s /host-corpus/units_curated.normalized.jsonl ]; then
+          export CORPUS_JSONL=/host-corpus/units_curated.normalized.jsonl
+          echo "[bsl-search-index] using host corpus $$CORPUS_JSONL"
+        else
+          export CORPUS_JSONL=/data/units_curated.normalized.jsonl
+          export CORPUS_DIR=/data
+          echo "[bsl-search-index] no host corpus — may download via HF"
+          pip install --no-cache-dir -q huggingface_hub
+        fi
+        exec python /index.py
+    networks:
+      default:
+        aliases: [bsl-search-index]
+    restart: "no"
 
   # One-shot: seed LLM provider/profile + MCP into Canvas Settings.
   openhands-bootstrap:
@@ -364,15 +514,16 @@ services:
       OH_CONDENSER_KEEP_FIRST: ${OH_CONDENSER_KEEP_FIRST:-4}
       # Align Settings > conversation default_runtime with Canvas env.
       OH_CONVERSATION_RUNTIME: ${OH_CONVERSATION_RUNTIME:-docker}
+      # Add bsl-search when using --profile mcp-search.
       MCP_HTTP_SERVERS: ${MCP_HTTP_SERVERS:-bsl-ls,v8std,atlassian}
       MCP_BSL_LS_URL: ${MCP_BSL_LS_URL:-http://127.0.0.1:18767/mcp}
       MCP_V8STD_URL: ${MCP_V8STD_URL:-http://127.0.0.1:18766/mcp}
-      MCP_BSL_SEARCH_URL: ${MCP_BSL_SEARCH_URL:-http://127.0.0.1:18005/mcp}
+      MCP_BSL_SEARCH_URL: ${MCP_BSL_SEARCH_URL:-http://bsl-search:8000/mcp}
       MCP_ATLASSIAN_URL: ${MCP_ATLASSIAN_URL:-http://127.0.0.1:18768/mcp}
       OH_WORKSPACES_ROOT: ${OH_WORKSPACES_ROOT:-}
       OH_DEFAULT_PROJECT: ${OH_DEFAULT_PROJECT:-}
       OH_PROJECT_SLUGS: ${OH_PROJECT_SLUGS:-}
-      NO_PROXY: ${NO_PROXY:-localhost,127.0.0.1,::1,.local,host.docker.internal,bsl-ls,v8std-mcp,v8std,v8std-site,mcp,mcp-atlassian}
+      NO_PROXY: ${NO_PROXY:-localhost,127.0.0.1,::1,.local,host.docker.internal,bsl-ls,v8std-mcp,v8std,v8std-site,mcp,mcp-atlassian,bsl-search,search-api,elasticsearch}
       # Seeded into stdio MCP 1c-dev (must match docker-wrapper conversation env).
       DISPLAY: ":99"
       HOME: /tmp/oh-home
@@ -451,3 +602,4 @@ volumes:
   bsl_ls_data:
   v8std_mcp_cache:
   bsl_search_es_data:
+  bsl_search_corpus:

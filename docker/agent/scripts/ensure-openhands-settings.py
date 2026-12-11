@@ -57,7 +57,7 @@ OH_CONDENSER_KEEP_FIRST = int(os.environ.get("OH_CONDENSER_KEEP_FIRST", "4"))
 MCP_HTTP_SERVERS = os.environ.get("MCP_HTTP_SERVERS", "bsl-ls,v8std,atlassian")
 BSL_LS_URL = os.environ.get("MCP_BSL_LS_URL", "http://127.0.0.1:18767/mcp")
 V8STD_URL = os.environ.get("MCP_V8STD_URL", "http://127.0.0.1:18766/mcp")
-BSL_SEARCH_URL = os.environ.get("MCP_BSL_SEARCH_URL", "http://127.0.0.1:18005/mcp")
+BSL_SEARCH_URL = os.environ.get("MCP_BSL_SEARCH_URL", "http://bsl-search:8000/mcp")
 ATLASSIAN_URL = os.environ.get("MCP_ATLASSIAN_URL", "http://127.0.0.1:18768/mcp")
 
 OH_WORKSPACES_ROOT = (os.environ.get("OH_WORKSPACES_ROOT") or "").rstrip("/")

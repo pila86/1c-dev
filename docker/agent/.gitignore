@@ -1,1 +1,3 @@
 data/
+bsl-search-corpus/*
+!bsl-search-corpus/.gitkeep
