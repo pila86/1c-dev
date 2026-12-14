@@ -171,7 +171,7 @@ LLM_MAX_OUTPUT_TOKENS=32000
 | `bsl-ls` | `http://127.0.0.1:${BSLLS_MCP_PORT}/mcp` (default 18767) | root → `/workspaces` |
 | `v8std-mcp` | `http://127.0.0.1:${V8STD_MCP_PORT}/mcp` (default 18766) | + `v8std-site` |
 | `mcp-atlassian` | `http://127.0.0.1:${MCP_ATLASSIAN_PORT}/mcp` (default 18768) | Jira/Confluence |
-| `bsl-search` | `http://bsl-search:8000/mcp` | `--profile mcp-search`; только compose DNS, без publish |
+| `bsl-search` | `http://127.0.0.1:${BSL_SEARCH_MCP_PORT}/mcp` (default 18769) | `--profile mcp-search`; ES/api без publish |
 | `1c-dev` | stdio `1c-dev mcp` | внутри conversation; bootstrap сидит `env.DISPLAY=:99` (stdio MCP часто без наследования env) |
 
 ### bsl-search (опционально)
@@ -181,7 +181,8 @@ LLM_MAX_OUTPUT_TOKENS=32000
 ```bash
 # .env
 MCP_HTTP_SERVERS=bsl-ls,v8std,atlassian,bsl-search
-MCP_BSL_SEARCH_URL=http://bsl-search:8000/mcp
+BSL_SEARCH_MCP_PORT=18769
+MCP_BSL_SEARCH_URL=http://127.0.0.1:18769/mcp
 # опц. готовый корпус: BSL_SEARCH_CORPUS_HOST=~/.local/share/1c-dev/data/bsl-search
 
 docker compose -f docker/agent/compose.yml --env-file docker/agent/.env \
@@ -191,12 +192,12 @@ docker compose -f docker/agent/compose.yml --env-file docker/agent/.env \
 # новый чат в Canvas
 ```
 
-Порты на хост **не** публикуются: чат ходит по `OH_COMPOSE_NETWORK` (`bsl-search` / `search-api` / `elasticsearch`).  
-Canvas UI Test с host network DNS не резолвит — красный Test нормален; в conversation работает.  
+MCP публикуется на `127.0.0.1:${BSL_SEARCH_MCP_PORT}` (default 18769): Canvas Test и чат используют один URL, в conversation его проксирует `mcp-local-forward` на `bsl-search:8000`.  
+`search-api` и Elasticsearch на хост не публикуются — только DNS `OH_COMPOSE_NETWORK`.  
 Индекс: `bsl-search-index` грузит BM25 в ES (skip, если docs уже есть).  
 `BSL_SEARCH_REINDEX=1` — принудительный re-bulk.  
 Образы api/mcp собираются из git pin (`catalog/bsl-search/tool.yaml`) или `BSL_SEARCH_UPSTREAM=/path/to/clone`.  
-Параллельный host `1c-dev services up bsl-search` не мешает по портам (OH-стек без publish).
+Параллельный host `1c-dev services up bsl-search` занимает `127.0.0.1:18005` и с портом 18769 не пересекается.
 
 UI **Test connection** для stdio часто красный (в Canvas нет бинаря `1c-dev`) — нормально.  
 Не добавляй в UI STDIO `uvx mcp-atlassian` — в sandbox нет `uvx`/creds.  

@@ -292,6 +292,7 @@ while [[ $i -le $# ]]; do
       -e "BSLLS_MCP_PORT=${BSLLS_MCP_PORT:-18767}"
       -e "V8STD_MCP_PORT=${V8STD_MCP_PORT:-18766}"
       -e "MCP_ATLASSIAN_PORT=${MCP_ATLASSIAN_PORT:-18768}"
+      -e "BSL_SEARCH_MCP_PORT=${BSL_SEARCH_MCP_PORT:-18769}"
       -e "NO_PROXY=${_no_proxy}"
       -e "no_proxy=${_no_proxy}"
     )

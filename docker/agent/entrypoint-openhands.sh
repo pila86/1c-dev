@@ -162,10 +162,16 @@ if [[ "${MCP_LOCAL_FORWARD:-1}" == "1" && -f /opt/1c-agent/scripts/mcp-local-for
       >/tmp/mcp-fwd-atlassian.log 2>&1 &
     log "mcp-forward atlassian on 127.0.0.1:${MCP_ATLASSIAN_PORT:-18768}"
   fi
+  if getent hosts bsl-search >/dev/null 2>&1; then
+    python3 /opt/1c-agent/scripts/mcp-local-forward.py \
+      "${BSL_SEARCH_MCP_PORT:-18769}" bsl-search 8000 \
+      >/tmp/mcp-fwd-bsl-search.log 2>&1 &
+    log "mcp-forward bsl-search on 127.0.0.1:${BSL_SEARCH_MCP_PORT:-18769} → bsl-search:8000"
+  fi
 fi
 
 # Sibling MCP live in compose (bsl-ls / v8std / mcp-atlassian / bsl-search) — no in-container tools bootstrap.
-# bsl-search: Settings URL is http://bsl-search:8000/mcp (compose DNS, no host publish / no forwarder).
+# bsl-search: Settings URL is http://127.0.0.1:${BSL_SEARCH_MCP_PORT}/mcp (host publish + forwarder).
 # Optional doctor gate (default off for OH — slow); set SKIP_DOCTOR=0 to enable.
 if [[ "${SKIP_DOCTOR:-1}" != "1" ]] && command -v 1c-dev >/dev/null 2>&1; then
   log "Running 1c-dev doctor"

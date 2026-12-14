@@ -95,6 +95,7 @@ services:
       # Host/Settings/forwarder listen ports (injected into conversations).
       BSLLS_MCP_PORT: ${BSLLS_MCP_PORT:-18767}
       V8STD_MCP_PORT: ${V8STD_MCP_PORT:-18766}
+      BSL_SEARCH_MCP_PORT: ${BSL_SEARCH_MCP_PORT:-18769}
       EDT_JAVA_XMX: ${EDT_JAVA_XMX:-8g}
       # Multi-project: wrapper resolves agent profile → OH_WORKSPACES_ROOT/<slug>.
       OH_INJECT_WORKSPACES_ROOT: ${OH_WORKSPACES_ROOT:-}
@@ -412,8 +413,10 @@ services:
       http_proxy: ${HTTP_PROXY:-}
       https_proxy: ${HTTPS_PROXY:-}
       no_proxy: search-api,elasticsearch,bsl-search,${NO_PROXY:-localhost,127.0.0.1,::1,.local}
-    # No host ports — conversation uses http://bsl-search:8000/mcp (compose DNS).
-    # Canvas UI Test (host network) cannot resolve this name — expected.
+    ports:
+      # Canvas (host network) Test + curl from host; conversation uses forwarder.
+      # 18769, not catalog's 18005 — both stacks can run together.
+      - "127.0.0.1:${BSL_SEARCH_MCP_PORT:-18769}:8000"
     networks:
       default:
         aliases: [bsl-search]
@@ -518,7 +521,7 @@ services:
       MCP_HTTP_SERVERS: ${MCP_HTTP_SERVERS:-bsl-ls,v8std,atlassian}
       MCP_BSL_LS_URL: ${MCP_BSL_LS_URL:-http://127.0.0.1:18767/mcp}
       MCP_V8STD_URL: ${MCP_V8STD_URL:-http://127.0.0.1:18766/mcp}
-      MCP_BSL_SEARCH_URL: ${MCP_BSL_SEARCH_URL:-http://bsl-search:8000/mcp}
+      MCP_BSL_SEARCH_URL: ${MCP_BSL_SEARCH_URL:-http://127.0.0.1:18769/mcp}
       MCP_ATLASSIAN_URL: ${MCP_ATLASSIAN_URL:-http://127.0.0.1:18768/mcp}
       OH_WORKSPACES_ROOT: ${OH_WORKSPACES_ROOT:-}
       OH_DEFAULT_PROJECT: ${OH_DEFAULT_PROJECT:-}
