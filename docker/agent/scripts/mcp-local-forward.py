@@ -66,16 +66,14 @@ def serve(local_port: int, remote_host: str, remote_port: int) -> None:
     except OSError as exc:
         if exc.errno == errno.EADDRINUSE:
             print(
-                "[mcp-forward] 127.0.0.1:{} busy — skip".format(local_port),
+                f"[mcp-forward] 127.0.0.1:{local_port} busy — skip",
                 flush=True,
             )
             return
         raise
     sock.listen(64)
     print(
-        "[mcp-forward] 127.0.0.1:{} → {}:{}".format(
-            local_port, remote_host, remote_port
-        ),
+        f"[mcp-forward] 127.0.0.1:{local_port} → {remote_host}:{remote_port}",
         flush=True,
     )
     while True:
@@ -88,7 +86,7 @@ def serve(local_port: int, remote_host: str, remote_port: int) -> None:
 def main() -> int:
     if len(sys.argv) != 4:
         print(
-            "usage: {} <local_port> <remote_host> <remote_port>".format(sys.argv[0]),
+            f"usage: {sys.argv[0]} <local_port> <remote_host> <remote_port>",
             file=sys.stderr,
         )
         return 2
