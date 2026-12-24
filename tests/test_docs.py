@@ -364,7 +364,7 @@ def test_docs_facade_jar_integration(tmp_path: Path) -> None:
 
     java = resolve_java()
     if not java.found or java.path is None:
-        pytest.skip("Java 21+ не найдена")
+        pytest.skip("Java 25+ не найдена")
 
     hbk_env = os.environ.get("ONEC_HBK_PATH", "").strip()
     hbk: Path | None = Path(hbk_env) if hbk_env else None

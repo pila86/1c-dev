@@ -14,7 +14,7 @@ work="$(mktemp -d /tmp/onec-install.XXXXXX)"
 cleanup() { rm -rf "$work"; }
 trap cleanup EXIT
 
-# Unpack archives into $work
+# Unpack archives into $work. Do not copy the archives themselves again.
 shopt -s nullglob
 for archive in "$DIST_DIR"/*.{zip,tar.gz,tgz}; do
   case "$archive" in
@@ -22,8 +22,14 @@ for archive in "$DIST_DIR"/*.{zip,tar.gz,tgz}; do
     *.tar.gz|*.tgz) tar -xzf "$archive" -C "$work" ;;
   esac
 done
-# Also accept already-extracted .run / .deb dropped into distr/
-cp -a "$DIST_DIR"/. "$work"/ 2>/dev/null || true
+# Already-extracted .run / .deb dropped into distr/ (skip archives).
+if [[ -z "$(find "$work" -mindepth 1 -print -quit 2>/dev/null || true)" ]]; then
+  cp -a "$DIST_DIR"/. "$work"/ 2>/dev/null || true
+else
+  find "$DIST_DIR" -mindepth 1 -maxdepth 1 \
+    ! -name '*.zip' ! -name '*.tar.gz' ! -name '*.tgz' \
+    -exec cp -a {} "$work"/ \;
+fi
 
 cd "$work"
 
@@ -61,3 +67,6 @@ mkdir -p /opt/1cv8
 ln -sfn "x86_64/${version}" /opt/1cv8/current
 echo "Platform installed: /opt/1cv8/current -> x86_64/${version}"
 test -x /opt/1cv8/current/ibcmd
+# World-readable in the builder layer so the runtime COPY does not need chmod -R
+# (chmod in a later layer would duplicate ~GB of platform files).
+chmod -R a+rX /opt/1cv8

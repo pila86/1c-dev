@@ -10,6 +10,7 @@
 ## Хочу сделать сценарий (how-to)
 
 - [Руководство пользователя](user-guide.md) — init, adopt, import, build, test, debug, tools.
+- [OpenHands / 1c-agent](../docker/agent/README.md) — локальный стек Canvas + платформа 1С + EDT.
 
 ## Нужна справка по командам (reference)
 
@@ -24,7 +25,7 @@
 
 ## Идеи / proposals (ещё не ADR)
 
-- [Автономный агент: OpenHands + Docker над 1c-dev](proposals/autonomous-agent-sandbox.md) — draft: в этом репо; платформа + EDT + Xvfb/VNC; HASP; OpenHands; draft PR
+- [Автономный агент: OpenHands + Docker над 1c-dev](proposals/autonomous-agent-sandbox.md) — исходный proposal; актуальный запуск: [docker/agent/README.md](../docker/agent/README.md)
 
 ## Почему так решили (ADR)
 

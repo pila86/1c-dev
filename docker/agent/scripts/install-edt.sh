@@ -63,4 +63,10 @@ if [[ -z "$edtcli_bin" ]]; then
   echo "ERROR: 1cedtcli not found after EDT install" >&2
   exit 1
 fi
+# World-readable in the builder layer so the runtime COPY does not need chmod -R
+# (chmod in a later layer would duplicate ~GB of EDT files).
+chmod -R a+rX /opt/1C
+if [[ -d /etc/1C ]]; then
+  chmod -R a+rX /etc/1C
+fi
 echo "EDT installed: $edtcli_bin"

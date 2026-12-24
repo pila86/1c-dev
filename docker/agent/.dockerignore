@@ -1,0 +1,10 @@
+# Context for Dockerfile.openhands (this directory).
+.env
+proxy.env
+projects
+projects/**
+bsl-search-corpus
+data
+**/__pycache__
+**/*.pyc
+.git

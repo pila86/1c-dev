@@ -41,7 +41,7 @@ def run_docs_facade(
     java_r = java if java is not None else resolve_java()
     if not java_r.found or java_r.path is None:
         raise DocsFacadeError(
-            "Java 21+ не найдена (нужна для docs-facade / bsl-context)",
+            "Java 25+ не найдена (нужна для docs-facade / bsl-context)",
             code="1CX001",
         )
     if not jar_r.found or jar_r.path is None:

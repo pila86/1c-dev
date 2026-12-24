@@ -215,7 +215,7 @@ def test_common_module_get_flags_roundtrip(tmp_path: Path) -> None:
     jar = resolve_jar()
     if not java.found or not jar.found:
         pytest.skip(
-            "md-reader jar / Java 21+ недоступны (запустите scripts/fetch-md-reader.sh)"
+            "md-reader jar / Java 25+ недоступны (запустите scripts/fetch-md-reader.sh)"
         )
     xmlgen = resolve_xmlgen()
     if not xmlgen.found or not resolve_java_xml().found:
@@ -338,7 +338,7 @@ def test_subsystem_get_full_ir_roundtrip(
     jar = resolve_jar()
     if not java.found or not jar.found:
         pytest.skip(
-            "md-reader jar / Java 21+ недоступны (запустите scripts/fetch-md-reader.sh)"
+            "md-reader jar / Java 25+ недоступны (запустите scripts/fetch-md-reader.sh)"
         )
     xmlgen = resolve_xmlgen()
     if not xmlgen.found or not resolve_java_xml().found:
@@ -917,7 +917,7 @@ def test_constant_defined_type_get_update_delete_roundtrip(
     jar = resolve_jar()
     if not java.found or not jar.found:
         pytest.skip(
-            "md-reader jar / Java 21+ недоступны (запустите scripts/fetch-md-reader.sh)"
+            "md-reader jar / Java 25+ недоступны (запустите scripts/fetch-md-reader.sh)"
         )
     xmlgen = resolve_xmlgen()
     if not xmlgen.found or not resolve_java_xml().found:
@@ -1020,7 +1020,7 @@ def test_report_dataprocessor_get_update_delete_roundtrip(
     jar = resolve_jar()
     if not java.found or not jar.found:
         pytest.skip(
-            "md-reader jar / Java 21+ недоступны (запустите scripts/fetch-md-reader.sh)"
+            "md-reader jar / Java 25+ недоступны (запустите scripts/fetch-md-reader.sh)"
         )
     xmlgen = resolve_xmlgen()
     if not xmlgen.found or not resolve_java_xml().found:
@@ -1182,7 +1182,7 @@ def test_scheduled_job_event_subscription_get_update_delete_roundtrip(
     jar = resolve_jar()
     if not java.found or not jar.found:
         pytest.skip(
-            "md-reader jar / Java 21+ недоступны (запустите scripts/fetch-md-reader.sh)"
+            "md-reader jar / Java 25+ недоступны (запустите scripts/fetch-md-reader.sh)"
         )
     xmlgen = resolve_xmlgen()
     if not xmlgen.found or not resolve_java_xml().found:
@@ -1330,7 +1330,7 @@ def test_http_service_web_service_get_update_delete_roundtrip(
     jar = resolve_jar()
     if not java.found or not jar.found:
         pytest.skip(
-            "md-reader jar / Java 21+ недоступны (запустите scripts/fetch-md-reader.sh)"
+            "md-reader jar / Java 25+ недоступны (запустите scripts/fetch-md-reader.sh)"
         )
     xmlgen = resolve_xmlgen()
     if not xmlgen.found or not resolve_java_xml().found:
@@ -1482,7 +1482,7 @@ def test_accounting_calculation_register_get_update_delete_roundtrip(
     jar = resolve_jar()
     if not java.found or not jar.found:
         pytest.skip(
-            "md-reader jar / Java 21+ недоступны (запустите scripts/fetch-md-reader.sh)"
+            "md-reader jar / Java 25+ недоступны (запустите scripts/fetch-md-reader.sh)"
         )
     xmlgen = resolve_xmlgen()
     if not xmlgen.found or not resolve_java_xml().found:
@@ -1632,7 +1632,7 @@ def test_charts_get_update_delete_roundtrip(
     jar = resolve_jar()
     if not java.found or not jar.found:
         pytest.skip(
-            "md-reader jar / Java 21+ недоступны (запустите scripts/fetch-md-reader.sh)"
+            "md-reader jar / Java 25+ недоступны (запустите scripts/fetch-md-reader.sh)"
         )
     xmlgen = resolve_xmlgen()
     if not xmlgen.found or not resolve_java_xml().found:
@@ -1823,7 +1823,7 @@ def test_e8_get_update_delete_roundtrip(
     jar = resolve_jar()
     if not java.found or not jar.found:
         pytest.skip(
-            "md-reader jar / Java 21+ недоступны (запустите scripts/fetch-md-reader.sh)"
+            "md-reader jar / Java 25+ недоступны (запустите scripts/fetch-md-reader.sh)"
         )
     xmlgen = resolve_xmlgen()
     if not xmlgen.found or not resolve_java_xml().found:
@@ -1998,7 +1998,7 @@ def test_read_with_real_md_reader(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     jar = resolve_jar()
     if not java.found or not jar.found:
         pytest.skip(
-            "md-reader jar / Java 21+ недоступны (запустите scripts/fetch-md-reader.sh)"
+            "md-reader jar / Java 25+ недоступны (запустите scripts/fetch-md-reader.sh)"
         )
 
     target = tmp_path / "shop"

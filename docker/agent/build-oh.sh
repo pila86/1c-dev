@@ -210,4 +210,6 @@ docker build \
   docker/agent
 
 echo "OK: $OH_TAG"
-echo "Next: docker compose -f docker/agent/compose.yml --env-file docker/agent/.env up"
+docker images --format '{{.Repository}}:{{.Tag}} {{.Size}}' \
+  | grep -E "^(${BASE_TAG}|${OH_TAG}) " || true
+echo "Next: ./docker/agent/oh up"

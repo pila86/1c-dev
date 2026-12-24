@@ -103,7 +103,7 @@ def test_adapter_read_list_on_fixture() -> None:
     jar = resolve_jar()
     if not java.found or not jar.found:
         pytest.skip(
-            "md-reader jar / Java 21+ недоступны (запустите scripts/fetch-md-reader.sh)"
+            "md-reader jar / Java 25+ недоступны (запустите scripts/fetch-md-reader.sh)"
         )
 
     adapter = EdtSourceAdapter()

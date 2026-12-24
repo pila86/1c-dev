@@ -66,7 +66,7 @@ def fetch_md_reader(
                 f"Java {min_java}+ не найдена (нужна для md-reader / MDClasses)",
                 code="1CT011",
                 source="toolchain",
-                suggestion="Установите JDK 21+ и задайте JAVA_HOME.",
+                suggestion="Установите JDK 25+ и задайте JAVA_HOME.",
             )
         )
         return None, diagnostics

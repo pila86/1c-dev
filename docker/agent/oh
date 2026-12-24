@@ -1,0 +1,286 @@
+#!/usr/bin/env bash
+# Developer entrypoint for the OpenHands / 1c-agent stack.
+#   ./docker/agent/oh init
+#   ./docker/agent/oh up
+#   ./docker/agent/oh down
+set -euo pipefail
+
+AGENT_DIR="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$AGENT_DIR/../.." && pwd)"
+ENV_FILE="${ENV_FILE:-$AGENT_DIR/.env}"
+EXAMPLE_FILE="$AGENT_DIR/.env.example"
+COMPOSE_FILE="$AGENT_DIR/compose.yml"
+IMAGE_TAG="${OH_IMAGE_TAG:-1c-agent-oh:8.5.1-edt2026.2}"
+
+usage() {
+  cat <<'EOF'
+OpenHands-окружение 1c-agent.
+
+  ./docker/agent/oh init    создать/дописать docker/agent/.env и каталоги
+  ./docker/agent/oh up      preflight, сборка образа при необходимости, compose, bootstrap
+  ./docker/agent/oh down    остановить стек
+  ./docker/agent/oh build   пересобрать 1c-agent-base и 1c-agent-oh
+
+Дистрибутивы 1С и EDT кладите в distr/onec и distr/edt. В git они не входят.
+EOF
+}
+
+die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+log() { printf '==> %s\n' "$*"; }
+
+need_cmd() {
+  command -v "$1" >/dev/null 2>&1 || die "нужна команда: $1"
+}
+
+env_get() {
+  local key="$1"
+  [[ -f "$ENV_FILE" ]] || { printf ''; return 0; }
+  # last assignment wins; ignore comments
+  local line
+  line="$(grep -E "^${key}=" "$ENV_FILE" | tail -n1 || true)"
+  printf '%s' "${line#*=}"
+}
+
+env_set() {
+  local key="$1" value="$2"
+  local tmp
+  tmp="$(mktemp)"
+  if [[ -f "$ENV_FILE" ]] && grep -qE "^${key}=" "$ENV_FILE"; then
+    awk -v k="$key" -v v="$value" '
+      BEGIN { done=0 }
+      $0 ~ ("^" k "=") {
+        if (!done) { print k "=" v; done=1; next }
+      }
+      { print }
+      END { if (!done) print k "=" v }
+    ' "$ENV_FILE" >"$tmp"
+  else
+    if [[ -f "$ENV_FILE" ]]; then
+      cat "$ENV_FILE" >"$tmp"
+    fi
+    printf '%s=%s\n' "$key" "$value" >>"$tmp"
+  fi
+  mv "$tmp" "$ENV_FILE"
+}
+
+is_placeholder() {
+  local v="${1:-}"
+  [[ -z "$v" || "$v" == /absolute/path/* || "$v" == *"/absolute/path/"* ]]
+}
+
+detect_docker_gid() {
+  if getent group docker >/dev/null 2>&1; then
+    getent group docker | cut -d: -f3
+    return 0
+  fi
+  if [[ -S /var/run/docker.sock ]]; then
+    stat -c '%g' /var/run/docker.sock
+    return 0
+  fi
+  printf ''
+}
+
+load_env() {
+  [[ -f "$ENV_FILE" ]] || die "нет $ENV_FILE — сначала ./docker/agent/oh init"
+  set -a
+  # shellcheck disable=SC1090
+  source "$ENV_FILE"
+  set +a
+}
+
+compose() {
+  local extra=()
+  if [[ "${MCP_HTTP_SERVERS:-}" == *bsl-search* ]]; then
+    extra+=(--profile mcp-search)
+  fi
+  docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "${extra[@]}" "$@"
+}
+
+ensure_data_dir() {
+  local data_dir="${OPENHANDS_DATA_DIR:-/home/openhands/.openhands}"
+  if mkdir -p "$data_dir" 2>/dev/null; then
+    return 0
+  fi
+  cat >&2 <<EOF
+ERROR: не удалось создать $data_dir
+Этот путь должен совпадать на хосте и в контейнере Canvas.
+Создайте каталог один раз:
+
+  sudo mkdir -p "$data_dir"
+  sudo chown "$(id -u):$(id -g)" "$data_dir"
+EOF
+  exit 1
+}
+
+cmd_init() {
+  need_cmd docker
+  if [[ ! -f "$ENV_FILE" ]]; then
+    cp "$EXAMPLE_FILE" "$ENV_FILE"
+    log "создан $ENV_FILE"
+  else
+    log "$ENV_FILE уже есть — обновляю только машинные поля"
+  fi
+
+  local uid gid dgid
+  uid="$(id -u)"
+  gid="$(id -g)"
+  dgid="$(detect_docker_gid)"
+  [[ -n "$dgid" ]] || die "не найден GID группы docker (нужен доступ к docker.sock)"
+
+  env_set OH_HOST_UID "$uid"
+  env_set OH_HOST_GID "$gid"
+  env_set DOCKER_GID "$dgid"
+  env_set OH_AGENT_HOST_DIR "$AGENT_DIR"
+
+  local workspaces default_project
+  workspaces="$(env_get OH_WORKSPACES_ROOT)"
+  if is_placeholder "$workspaces"; then
+    workspaces="$HOME/oh-workspaces"
+    env_set OH_WORKSPACES_ROOT "$workspaces"
+  fi
+  mkdir -p "$workspaces"
+
+  default_project="$(env_get OH_DEFAULT_PROJECT)"
+  if [[ -z "$default_project" || "$default_project" == my-repo ]]; then
+    log "задайте OH_DEFAULT_PROJECT в $ENV_FILE (slug каталога внутри $workspaces)"
+  fi
+
+  # Path-identical Canvas persistence.
+  local data_dir
+  data_dir="$(env_get OPENHANDS_DATA_DIR)"
+  data_dir="${data_dir:-/home/openhands/.openhands}"
+  env_set OPENHANDS_DATA_DIR "$data_dir"
+  if mkdir -p "$data_dir" 2>/dev/null; then
+    log "OPENHANDS_DATA_DIR=$data_dir"
+  else
+    log "создайте $data_dir вручную (см. README) — каталог должен принадлежать uid $uid"
+  fi
+
+  if [[ ! -f "$AGENT_DIR/proxy.env" ]]; then
+    cp "$AGENT_DIR/proxy.env.example" "$AGENT_DIR/proxy.env"
+  fi
+
+  cat <<EOF
+
+Дальше:
+  1. Положите дистры (не коммитить):
+       distr/onec/   zip или setup-full платформы
+       distr/edt/    offline tarball EDT
+  2. Отредактируйте $ENV_FILE
+       обязательно: HASP_SERVER_ADDR, LLM_BASE_URL, LLM_API_KEY, OH_DEFAULT_PROJECT
+       клон проекта: $workspaces/<slug>
+  3. ./docker/agent/oh up
+EOF
+}
+
+require_distr_if_needed() {
+  if docker image inspect "$IMAGE_TAG" >/dev/null 2>&1 && [[ "${OH_FORCE_BUILD:-0}" != 1 ]]; then
+    return 0
+  fi
+  local onec edt
+  onec="$(find "$ROOT/distr/onec" -mindepth 1 ! -name .gitkeep -print -quit 2>/dev/null || true)"
+  edt="$(find "$ROOT/distr/edt" -mindepth 1 ! -name .gitkeep -print -quit 2>/dev/null || true)"
+  [[ -n "$onec" ]] || die "нет дистрибутива платформы в distr/onec/ (в git не класть)"
+  [[ -n "$edt" ]] || die "нет дистрибутива EDT в distr/edt/ (в git не класть)"
+}
+
+cmd_build() {
+  need_cmd docker
+  require_distr_if_needed
+  log "сборка $IMAGE_TAG"
+  "$AGENT_DIR/build-oh.sh" "$@"
+}
+
+preflight_up() {
+  need_cmd docker
+  need_cmd curl
+  docker info >/dev/null 2>&1 || die "Docker daemon недоступен"
+  load_env
+
+  local missing=()
+  local key
+  for key in HASP_SERVER_ADDR OH_WORKSPACES_ROOT OH_DEFAULT_PROJECT OH_HOST_UID OH_HOST_GID OH_AGENT_HOST_DIR LLM_BASE_URL LLM_API_KEY; do
+    if [[ -z "${!key:-}" ]] || is_placeholder "${!key:-}"; then
+      missing+=("$key")
+    fi
+  done
+  if [[ ${#missing[@]} -gt 0 ]]; then
+    die "в $ENV_FILE не заданы: ${missing[*]}"
+  fi
+
+  [[ -d "$OH_WORKSPACES_ROOT" ]] || die "нет каталога OH_WORKSPACES_ROOT=$OH_WORKSPACES_ROOT"
+  [[ -d "$OH_WORKSPACES_ROOT/$OH_DEFAULT_PROJECT" ]] \
+    || die "нет checkout $OH_WORKSPACES_ROOT/$OH_DEFAULT_PROJECT — склонируйте проект в этот каталог"
+  [[ -d "$OH_AGENT_HOST_DIR" ]] || die "OH_AGENT_HOST_DIR не существует: $OH_AGENT_HOST_DIR"
+
+  ensure_data_dir
+  if [[ ! -f "$AGENT_DIR/proxy.env" ]]; then
+    cp "$AGENT_DIR/proxy.env.example" "$AGENT_DIR/proxy.env"
+  fi
+}
+
+wait_http() {
+  local url="$1" secs="${2:-120}"
+  local i=0
+  while (( i < secs )); do
+    if curl -fsS "$url" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 2
+    i=$((i + 2))
+  done
+  return 1
+}
+
+cmd_up() {
+  preflight_up
+  if ! docker image inspect "$IMAGE_TAG" >/dev/null 2>&1 || [[ "${OH_FORCE_BUILD:-0}" == 1 ]]; then
+    require_distr_if_needed
+    log "образ $IMAGE_TAG не найден — собираю"
+    "$AGENT_DIR/build-oh.sh"
+  fi
+
+  log "compose up"
+  compose up -d --remove-orphans
+
+  local port="${OPENHANDS_PORT:-3000}"
+  log "жду Canvas http://127.0.0.1:${port}/api/settings"
+  wait_http "http://127.0.0.1:${port}/api/settings" 180 \
+    || die "Canvas не ответил на порту ${port}"
+
+  log "openhands-bootstrap"
+  compose run --rm --no-deps openhands-bootstrap
+
+  cat <<EOF
+
+Готово.
+  Canvas:  http://127.0.0.1:${port}/canvas
+  Профиль: ${OH_DEFAULT_PROJECT}
+  Checkout: ${OH_WORKSPACES_ROOT}/${OH_DEFAULT_PROJECT}
+
+Откройте Canvas, выберите agent profile = slug проекта, начните новый чат.
+EOF
+}
+
+cmd_down() {
+  need_cmd docker
+  if [[ -f "$ENV_FILE" ]]; then
+    load_env
+  fi
+  compose down --remove-orphans
+}
+
+main() {
+  local cmd="${1:-}"
+  shift || true
+  case "$cmd" in
+    init) cmd_init "$@" ;;
+    up) cmd_up "$@" ;;
+    down) cmd_down "$@" ;;
+    build) cmd_build "$@" ;;
+    -h|--help|help|"") usage ;;
+    *) usage; die "неизвестная команда: $cmd" ;;
+  esac
+}
+
+main "$@"

@@ -19,7 +19,7 @@ components:
     source:
       type: local-build
       path: tools/md-reader
-    min_java: 21
+    min_java: 25
     env: ONEC_MDREADER_JAR
 
   # bsl-language-server: перенесён в catalog/bsl-ls (ADR-033 Этап 7 / #177).
@@ -32,7 +32,7 @@ components:
     source:
       type: local-build
       path: tools/docs-facade
-    min_java: 21
+    min_java: 25
     env: ONEC_DOCS_FACADE_JAR
 
   # Soft: YaXUnit runner extension (.cfe), Apache-2.0 (ADR-029 §7a).

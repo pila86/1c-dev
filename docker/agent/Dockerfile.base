@@ -201,10 +201,12 @@ RUN export HTTP_PROXY="${HTTP_PROXY:-}" \
   && /opt/1c-dev-venv/bin/pip install --no-cache-dir "/opt/1c-dev-src" \
   && ln -sfn /opt/1c-dev-venv/bin/1c-dev /usr/local/bin/1c-dev \
   && 1c-dev --help >/dev/null \
+  && rm -rf /opt/1c-dev-src \
+  && chmod -R a+rX /opt/1c-dev-venv /usr/local/bin/1c-dev \
   && mkdir -p /opt/1c-agent /workspace /home/agent /opt/1c-dev-cache \
   && (id agent >/dev/null 2>&1 || useradd -m -d /home/agent -s /bin/bash agent)
 
-# gcc/make for apache; JDK 21 for md-reader/docs-facade Gradle toolchains (bytecode 21+).
+# gcc/make for apache. Toolchain jars are built with the image JDK 25.
 # Bake jars so non-root conversation need not rebuild into read-only site-packages.
 # Gradle wrappers are 9.1+ (Gradle 8.10 cannot run on JDK 25 / class file 69).
 RUN export HTTP_PROXY="${HTTP_PROXY:-}" \
@@ -219,19 +221,27 @@ RUN export HTTP_PROXY="${HTTP_PROXY:-}" \
       make \
       libpcre2-dev \
       libexpat1-dev \
-      openjdk-21-jdk-headless \
   && rm -rf /var/lib/apt/lists/* \
   && JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 \
      XDG_CACHE_HOME=/opt/1c-dev-cache \
      1c-dev toolchain sync \
   && test -f /opt/1c-dev-cache/1c-dev/tools/md-reader.jar \
   && test -f /opt/1c-dev-cache/1c-dev/tools/docs-facade.jar \
-  && chmod -R a+rX /opt/1c-dev-cache
+  && test -x /opt/1c-dev-cache/1c-dev/tools/apache/bin/httpd \
+  && chmod -R a+rX /opt/1c-dev-cache \
+  && apt-get purge -y --auto-remove \
+      build-essential \
+      make \
+      gcc \
+      g++ \
+      libpcre2-dev \
+      libexpat1-dev \
+  && rm -rf /var/lib/apt/lists/*
 
 ENV ONEC_TOOLCHAIN_BAKE=/opt/1c-dev-cache/1c-dev
 
 COPY docker/agent/nethasp.ini.template /opt/1c-agent/nethasp.ini.template
-COPY docker/agent/scripts/ /opt/1c-agent/scripts/
+COPY docker/agent/scripts/*.sh docker/agent/scripts/*.py /opt/1c-agent/scripts/
 COPY docker/agent/entrypoint.sh /usr/local/bin/agent-entrypoint.sh
 # Optional org CAs baked at build time (place *.crt/*.pem into docker/agent/certs/).
 COPY docker/agent/certs/ /certs/

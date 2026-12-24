@@ -8,8 +8,8 @@ version = '0.1.0'
 
 java {
     toolchain {
-        // MDClasses 0.20.0 is compiled for JVM 21+
-        languageVersion = JavaLanguageVersion.of(21)
+        // Product JDK is 25+; MDClasses 0.20.0 bytecode is 21+ and runs on 25.
+        languageVersion = JavaLanguageVersion.of(25)
     }
 }
 

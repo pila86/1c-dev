@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build md-reader jar into the local 1c-dev tools cache (ADR-012).
-# Requires: JDK 21+ (MDClasses 0.20.0). Uses tools/md-reader/gradlew (Gradle 9.1+; JDK 25 OK).
+# Requires: JDK 25+ (единый toolchain; MDClasses 0.20.0).
+# Uses tools/md-reader/gradlew (Gradle 9.1+).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -24,12 +25,12 @@ pick_java() {
   if command -v java >/dev/null 2>&1; then
     candidates+=("$(command -v java)")
   fi
-  # Common Linux JDK 21 installs when PATH still points at older java
+  # Common Linux JDK 25 installs when PATH still points at older java
   for home in \
-    /usr/lib/jvm/java-21-openjdk-amd64 \
-    /usr/lib/jvm/java-1.21.0-openjdk-amd64 \
-    /usr/lib/jvm/temurin-21-jdk-amd64 \
-    /usr/lib/jvm/zulu-21*
+    /usr/lib/jvm/java-25-openjdk-amd64 \
+    /usr/lib/jvm/java-1.25.0-openjdk-amd64 \
+    /usr/lib/jvm/temurin-25-jdk-amd64 \
+    /usr/lib/jvm/zulu-25*
   do
     if [[ -x "${home}/bin/java" ]]; then
       candidates+=("${home}/bin/java")
@@ -41,7 +42,7 @@ pick_java() {
     [[ -x "${bin}" ]] || continue
     major="$("${bin}" -version 2>&1 | sed -n 's/.*version "\([0-9]*\).*/\1/p' | head -1)"
     [[ -n "${major}" ]] || continue
-    if [[ "${major}" -ge 21 ]]; then
+    if [[ "${major}" -ge 25 ]]; then
       echo "${bin}"
       return 0
     fi
@@ -51,7 +52,7 @@ pick_java() {
 
 JAVA_BIN="$(pick_java || true)"
 if [[ -z "${JAVA_BIN}" ]]; then
-  echo "ERROR: Java 21+ required for md-reader / MDClasses (set JAVA_HOME or install JDK 21)" >&2
+  echo "ERROR: Java 25+ required for md-reader / MDClasses (set JAVA_HOME or install JDK 25)" >&2
   exit 1
 fi
 export JAVA_HOME="$(cd "$(dirname "${JAVA_BIN}")/.." && pwd)"

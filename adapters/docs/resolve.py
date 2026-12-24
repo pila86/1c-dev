@@ -22,7 +22,7 @@ __all__ = [
 
 
 def resolve_java(*, env: dict[str, str] | None = None) -> ToolResolve:
-    """Find Java >= docs-facade / bsl-context requirement (JDK 21+)."""
+    """Find Java >= docs-facade / bsl-context requirement (JDK 25+)."""
     return _resolve_java(env=env, min_major=MIN_JAVA_MAJOR)
 
 

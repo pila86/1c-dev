@@ -122,7 +122,7 @@ def _fake_manifest() -> ToolchainManifest:
                 artifact="md-reader.jar",
                 pin="mdclasses-0.20.0",
                 source={"type": "local-build"},
-                min_java=21,
+                min_java=25,
                 env="ONEC_MDREADER_JAR",
             ),
             ComponentSpec(
@@ -130,7 +130,7 @@ def _fake_manifest() -> ToolchainManifest:
                 artifact="docs-facade.jar",
                 pin="bsl-context-0.10.0",
                 source={"type": "local-build", "path": "tools/docs-facade"},
-                min_java=21,
+                min_java=25,
                 env="ONEC_DOCS_FACADE_JAR",
             ),
         ),

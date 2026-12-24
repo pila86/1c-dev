@@ -19,7 +19,7 @@ from core.toolchain.manifest import ComponentSpec
 from core.toolchain.progress import ProgressFn, noop_progress
 
 DOCS_FACADE_PIN = "bsl-context-0.10.0"
-MIN_JAVA_MAJOR = 21
+MIN_JAVA_MAJOR = 25
 
 
 def docs_facade_source_root() -> Path:
@@ -68,7 +68,7 @@ def fetch_docs_facade(
                 f"Java {min_java}+ не найдена (нужна для docs-facade / bsl-context)",
                 code="1CT011",
                 source="toolchain",
-                suggestion="Установите JDK 21+ и задайте JAVA_HOME.",
+                suggestion="Установите JDK 25+ и задайте JAVA_HOME.",
             )
         )
         return None, diagnostics

@@ -60,7 +60,7 @@ def test_e_acceptance_sample_per_wave(
     md_java = resolve_md_java()
     if not md_jar.found or not md_java.found:
         pytest.skip(
-            "md-reader jar / Java 21+ недоступны (запустите scripts/fetch-md-reader.sh)"
+            "md-reader jar / Java 25+ недоступны (запустите scripts/fetch-md-reader.sh)"
         )
     if not resolve_xmlgen().found or not resolve_java_xml().found:
         pytest.skip(

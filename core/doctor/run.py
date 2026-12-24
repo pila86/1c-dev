@@ -90,8 +90,8 @@ _JAVA_HINT = (
     "Установите JDK 25+ (единый для xml-gen / md-reader / BSL LS / md-sparrow) "
     "и добавьте java в PATH (или задайте JAVA_HOME)."
 )
-_JAVA21_HINT = (
-    "Для md-reader и BSL Language Server нужен JDK 21+ "
+_JAVA25_HINT = (
+    "Для md-reader, docs-facade и BSL Language Server нужен JDK 25+ "
     "(JAVA_HOME / java в PATH)."
 )
 _CLI_HINT = (
@@ -495,13 +495,16 @@ def run_doctor(
                 suggestion=_JAVA_HINT,
             )
         )
-    elif java_major is not None and java_major < 21:
+    elif java_major is not None and java_major < 25:
         diagnostics.append(
             warning(
-                f"Java {java_major} найдена; для md-reader и BSL Language Server нужен JDK 21+",
+                (
+                    f"Java {java_major} найдена; для md-reader, docs-facade "
+                    "и BSL Language Server нужен JDK 25+"
+                ),
                 code="1CD010",
                 source="doctor",
-                suggestion=_JAVA21_HINT,
+                suggestion=_JAVA25_HINT,
             )
         )
     if java_major is None or java_major < MD_SPARROW_MIN_JAVA_MAJOR:

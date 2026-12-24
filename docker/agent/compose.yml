@@ -1,8 +1,8 @@
 # OpenHands Agent Canvas + 1c-agent sandbox + sibling MCP tools.
 #
-#   ./docker/agent/build-oh.sh
-#   cp docker/agent/.env.example docker/agent/.env   # edit LLM_*, OH_WORKSPACES_*, HASP, …
-#   docker compose -f docker/agent/compose.yml --env-file docker/agent/.env up -d
+#   ./docker/agent/oh init
+#   ./docker/agent/oh up
+# Manual: docker compose -f docker/agent/compose.yml --env-file docker/agent/.env up -d
 #
 # UI:      http://127.0.0.1:3000/canvas
 # Debug:   --profile debug   (sandbox-debug: mounts/env visible here)

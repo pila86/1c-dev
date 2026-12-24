@@ -1,5 +1,5 @@
 # Build md-reader jar into the local 1c-dev tools cache (ADR-012).
-# Requires: JDK 21+ (MDClasses 0.20.0). Uses tools\md-reader\gradlew.bat (Gradle 8.10.2).
+# Requires: JDK 25+ (единый toolchain; MDClasses 0.20.0). Uses tools\md-reader\gradlew.bat (Gradle 9.1+).
 $ErrorActionPreference = "Stop"
 
 $Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
@@ -22,7 +22,7 @@ function Get-JavaMajor([string]$JavaExe) {
     return $major
 }
 
-function Get-JavaExe21 {
+function Get-JavaExe25 {
     $candidates = @()
     if ($env:JAVA_HOME) {
         $candidates += (Join-Path $env:JAVA_HOME "bin\java.exe")
@@ -33,16 +33,16 @@ function Get-JavaExe21 {
     foreach ($java in $candidates) {
         if (-not (Test-Path $java)) { continue }
         $major = Get-JavaMajor $java
-        if ($null -ne $major -and $major -ge 21) {
+        if ($null -ne $major -and $major -ge 25) {
             return $java
         }
     }
     return $null
 }
 
-$Java = Get-JavaExe21
+$Java = Get-JavaExe25
 if (-not $Java) {
-    Write-Error "Java 21+ required for md-reader / MDClasses (set JAVA_HOME or install JDK 21)"
+    Write-Error "Java 25+ required for md-reader / MDClasses (set JAVA_HOME or install JDK 25)"
 }
 
 $env:JAVA_HOME = (Resolve-Path (Join-Path (Split-Path $Java) "..")).Path

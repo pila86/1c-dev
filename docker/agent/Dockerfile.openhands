@@ -88,9 +88,9 @@ RUN export HTTP_PROXY="${HTTP_PROXY:-}" \
        sed "s/\${HASP_SERVER_ADDR}/${HASP_SERVER_ADDR}/g" \
          /opt/1c-agent/nethasp.ini.template >/opt/1cv8/conf/nethasp.ini; \
        chown ${OH_USERNAME}:${OH_USERNAME} /opt/1cv8/conf/nethasp.ini; \
-     fi \
-  # Allow openhands to use 1c tools / java trust updates soft-fail
-  && chmod -R a+rX /opt/1cv8 /opt/1C /opt/1c-dev-venv /usr/local/bin/1c-dev 2>/dev/null || true
+     fi
+# Platform/EDT/venv are world-readable in 1c-agent-base.
+# Do not chmod -R those trees here: a later layer would duplicate ~10GiB.
 
 COPY entrypoint-openhands.sh /usr/local/bin/agent-entrypoint-oh.sh
 # Refresh agent scripts without rebuilding full base (seed/bootstrap evolve often).

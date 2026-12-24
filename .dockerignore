@@ -1,5 +1,7 @@
 # Build context for docker/agent (repo root). Keep lean; keep source + distr/.
 # Do NOT ignore core/build — that is a Python package, not a build artifact.
+# Do NOT ignore distr/ — local 1C/EDT archives are required for docker build
+# and must stay out of git (see .gitignore).
 .git
 .git/**
 **/__pycache__
@@ -16,11 +18,18 @@ venv
 .bakeoff
 .cursor
 .github
-docs/archive
+docs
 agent-transcripts
+tests
 **/node_modules
 **/.gradle
 tools/md-reader/build
 tools/docs-facade/build
 tools/md-reader/.gradle
 tools/docs-facade/.gradle
+docker/agent/.env
+docker/agent/proxy.env
+docker/agent/projects
+docker/agent/projects/**
+docker/agent/bsl-search-corpus
+docker/agent/data

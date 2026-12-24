@@ -42,6 +42,12 @@ tests/.env.integration
 # Local 1C / EDT distributives for docker/agent (never commit)
 /distr/**
 !/distr/.gitkeep
+!/distr/onec/
+!/distr/edt/
+/distr/onec/**
+/distr/edt/**
+!/distr/onec/.gitkeep
+!/distr/edt/.gitkeep
 
 # docker/agent local secrets / org material
 docker/agent/.env

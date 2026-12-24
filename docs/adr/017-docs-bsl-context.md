@@ -11,7 +11,7 @@
 
 ### Backend
 
-Тонкий Gradle fatJar `tools/docs-facade` поверх **bsl-context** pin **0.10.0** (Maven Central, JDK 21+):
+Тонкий Gradle fatJar `tools/docs-facade` поверх **bsl-context** pin **0.10.0** (Maven Central, сборка на JDK 25+):
 
 | Команда | Назначение |
 |---------|------------|
@@ -58,7 +58,7 @@ Out of scope: `docs.related`, `docs.version`, явный `docs build-index`, vec
 
 | Вариант | Плюсы | Минусы | Вердикт |
 |---------|-------|--------|---------|
-| **A: bsl-context + thin facade jar** | reuse-first; полный СП | JDK 21+; сборка jar | **Принято** |
+| **A: bsl-context + thin facade jar** | reuse-first; полный СП | JDK 25+; сборка jar | **Принято** |
 | B: парсить HBK на Python | без Java для docs | reinvent; расхождение с BSL LS | Отвергнуто |
 | C: ходить в онлайн-СП 1С | без локального индекса | сеть; нестабильный HTML | Отвергнуто |
 

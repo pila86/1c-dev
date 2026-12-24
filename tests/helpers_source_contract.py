@@ -24,7 +24,7 @@ XMLGEN_SKIP_MESSAGE = (
 )
 
 MDREADER_SKIP_MESSAGE = (
-    "md-reader jar / Java 21+ недоступны — Source Adapter read contract пропущен "
+    "md-reader jar / Java 25+ недоступны — Source Adapter read contract пропущен "
     "(scripts/fetch-md-reader.sh / 1c-dev tools sync)"
 )
 
