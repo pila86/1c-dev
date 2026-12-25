@@ -79,6 +79,10 @@ RUN export HTTP_PROXY="${HTTP_PROXY:-}" \
   && chown -R ${OH_USERNAME}:${OH_USERNAME} \
       /workspace /home/${OH_USERNAME} /etc/1c-agent /opt/1cv8/conf /var/openhands \
   && chmod 1777 /tmp \
+  # Conversation runs as OH_HOST_UID, not OH_USERNAME: platform conf must stay
+  # writable so runtime HASP_SERVER_ADDR can refresh nethasp.ini.
+  && chmod 0777 /opt/1cv8/conf \
+  && chmod a+rw /opt/1cv8/conf/conf.cfg \
   # Bake org CAs into system trust at build time (runtime update needs root)
   && if [ -x /opt/1c-agent/scripts/apply-certs.sh ]; then \
        ORG_CERTS_DIR=/certs /opt/1c-agent/scripts/apply-certs.sh || true; \
@@ -88,6 +92,7 @@ RUN export HTTP_PROXY="${HTTP_PROXY:-}" \
        sed "s/\${HASP_SERVER_ADDR}/${HASP_SERVER_ADDR}/g" \
          /opt/1c-agent/nethasp.ini.template >/opt/1cv8/conf/nethasp.ini; \
        chown ${OH_USERNAME}:${OH_USERNAME} /opt/1cv8/conf/nethasp.ini; \
+       chmod a+rw /opt/1cv8/conf/nethasp.ini; \
      fi
 # Platform/EDT/venv are world-readable in 1c-agent-base.
 # Do not chmod -R those trees here: a later layer would duplicate ~10GiB.

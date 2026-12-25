@@ -52,17 +52,60 @@ if [[ "${SSL_VERIFY:-False}" =~ ^([Ff]alse|0|no|NO)$ ]]; then
   # honors SSL_VERIFY=False for outbound LLM calls.
 fi
 
-# --- nethasp (conf dir is writable by openhands in the image) ---
-if [[ -n "${HASP_SERVER_ADDR:-}" ]]; then
-  conf_dir="${NETHASP_DIR:-/opt/1cv8/conf}"
-  mkdir -p "$conf_dir" 2>/dev/null || conf_dir="${HOME:-/tmp}/.1cv8/conf"
-  mkdir -p "$conf_dir" 2>/dev/null || true
-  dest="$conf_dir/nethasp.ini"
+# --- nethasp ---
+# 1C on Linux looks up nethasp.ini as:
+#   version conf → $HOME/.1cv8/1C/1cv8/conf → ConfLocation (/opt/1cv8/conf).
+# Conversation runs as OH_HOST_UID; /opt/1cv8/conf is owned by uid 10001, so
+# mkdir -p on the existing dir succeeds and a write there gets EACCES.
+# User conf is writable and is searched before ConfLocation, so it overrides
+# a baked platform nethasp.ini.
+nethasp_dest_writable() {
+  local dir="$1"
+  local dest="$dir/nethasp.ini"
+  mkdir -p "$dir" 2>/dev/null || return 1
+  [[ -d "$dir" && -w "$dir" ]] || return 1
+  if [[ -e "$dest" && ! -w "$dest" ]]; then
+    return 1
+  fi
+  return 0
+}
+
+write_nethasp_ini() {
+  local dest="$1"
   if [[ -f /opt/1c-agent/nethasp.ini.template ]]; then
     sed "s/\${HASP_SERVER_ADDR}/${HASP_SERVER_ADDR}/g" \
-      /opt/1c-agent/nethasp.ini.template >"$dest" 2>/dev/null \
-      && log "nethasp.ini → $dest (HASP_SERVER_ADDR=$HASP_SERVER_ADDR)" \
-      || log "nethasp.ini write skipped (no permission)"
+      /opt/1c-agent/nethasp.ini.template >"$dest"
+  else
+    cat >"$dest" <<EOF
+[NH_COMMON]
+NH_TCPIP=Enabled
+NH_IPX=Disabled
+NH_NETBIOS=Disabled
+
+[NH_TCPIP]
+NH_SERVER_ADDR=${HASP_SERVER_ADDR}
+NH_PORT_NUMBER=475
+NH_TCPIP_METHOD=UDP
+NH_USE_BROADCAST=Disabled
+EOF
+  fi
+}
+
+if [[ -n "${HASP_SERVER_ADDR:-}" ]]; then
+  platform_conf="${NETHASP_DIR:-/opt/1cv8/conf}"
+  user_conf="${HOME:-/tmp}/.1cv8/1C/1cv8/conf"
+  nethasp_written=""
+  if nethasp_dest_writable "$platform_conf" \
+    && write_nethasp_ini "$platform_conf/nethasp.ini"; then
+    nethasp_written="$platform_conf/nethasp.ini"
+  elif nethasp_dest_writable "$user_conf" \
+    && write_nethasp_ini "$user_conf/nethasp.ini"; then
+    nethasp_written="$user_conf/nethasp.ini"
+  fi
+  if [[ -n "$nethasp_written" ]]; then
+    log "nethasp.ini → $nethasp_written (HASP_SERVER_ADDR=$HASP_SERVER_ADDR)"
+  else
+    log "nethasp.ini write skipped (no writable conf dir)"
   fi
 fi
 
