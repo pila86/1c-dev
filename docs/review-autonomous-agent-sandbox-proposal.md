@@ -17,17 +17,17 @@
 
 Найдено 9 issues.
 
-| Severity | Location (file:line) | Finding |
-|----------|----------------------|---------|
-| High | `docker/agent/scripts/mcp-local-forward.py:42` | `socket.create_connection(..., timeout=5)` оставляет timeout 5 с на upstream-сокете. `_pipe_one` считает `socket.timeout` обрывом и делает half-close, поэтому долгий MCP/SSE (в т.ч. `tools/list` у mcp-atlassian) рвётся после 5 с простоя. |
-| High | `docker/agent/entrypoint-openhands.sh:62` | Conversation идёт под `OH_HOST_UID`, а `/opt/1cv8/conf` принадлежит uid 10001. Запись `nethasp.ini` даёт `Permission denied`; fallback в `$HOME/.1cv8/conf` не срабатывает, потому что `mkdir -p` уже существующего каталога успешен. Runtime `HASP_SERVER_ADDR` не применяется. |
-| High | `docker/agent/scripts/resolve-oh-workspace.py:141` | Если profile id нет или имя профиля не резолвится, скрипт молча берёт `OH_DEFAULT_PROJECT`. Чат другого slug монтирует чужой checkout. |
-| High | `docker/agent/scripts/run-bsl-ls.sh:13` | Холодный старт качает jar через `curl`/`wget`, а сервис использует `eclipse-temurin:21-jre-jammy`, где обычно нет ни того ни другого. При пустом `bsl_ls_data` и без jar в `tools_share` sibling `bsl-ls` не поднимается. |
-| Medium | `docker/agent/scripts/oh-workdir-proxy.py:146` | `_pipe` закрывает оба сокета после 300 с без данных. Через этот прокси идёт WebSocket чата, поэтому долгий простой/ход агента без кадров обрывает conversation. |
-| Medium | `docker/agent/scripts/ensure-openhands-settings.py:193` | Provider connection с тем же `display_name` и `base_url` считается актуальным без сверки API key. Смена `LLM_API_KEY` в `.env` и повторный bootstrap ключ не обновляют. |
-| Medium | `docker/agent/scripts/ensure-openhands-settings.py:653` | `upsert_mcp` для `1c-dev` пропускает обновление, если в JSON есть маркер description. Старый seed без `HOME`/`XDG_*` не перезаписывается, хотя `/CheckModules` и кэш toolchain от этого env зависят. |
-| Medium | `docker/agent/scripts/docker-wrapper.sh:276` | Wrapper не прокидывает `VNC_PASSWORD` (и не гарантирует runtime `HASP_SERVER_ADDR`) в `docker run`. Entrypoint тогда поднимает x11vnc с `-nopw`, даже если пароль задан в `.env` Canvas. |
-| Medium | `docker/agent/scripts/apply-proxy.sh:77` | Скрипт в конце делает `set +e`. `entrypoint.sh` сорсит его при `set -euo pipefail`, после чего ошибки nethasp/display/doctor в base-entrypoint больше не останавливают старт. |
+| Status | Severity | Location (file:line) | Finding |
+|--------|----------|----------------------|---------|
+| исправлено | High | `docker/agent/scripts/mcp-local-forward.py:42` | `socket.create_connection(..., timeout=5)` оставляет timeout 5 с на upstream-сокете. `_pipe_one` считает `socket.timeout` обрывом и делает half-close, поэтому долгий MCP/SSE (в т.ч. `tools/list` у mcp-atlassian) рвётся после 5 с простоя. Timeout оставлен только на connect, после соединения сокет блокирующий. |
+| открыто | High | `docker/agent/entrypoint-openhands.sh:62` | Conversation идёт под `OH_HOST_UID`, а `/opt/1cv8/conf` принадлежит uid 10001. Запись `nethasp.ini` даёт `Permission denied`; fallback в `$HOME/.1cv8/conf` не срабатывает, потому что `mkdir -p` уже существующего каталога успешен. Runtime `HASP_SERVER_ADDR` не применяется. |
+| открыто | High | `docker/agent/scripts/resolve-oh-workspace.py:141` | Если profile id нет или имя профиля не резолвится, скрипт молча берёт `OH_DEFAULT_PROJECT`. Чат другого slug монтирует чужой checkout. |
+| открыто | High | `docker/agent/scripts/run-bsl-ls.sh:13` | Холодный старт качает jar через `curl`/`wget`, а сервис использует `eclipse-temurin:21-jre-jammy`, где обычно нет ни того ни другого. При пустом `bsl_ls_data` и без jar в `tools_share` sibling `bsl-ls` не поднимается. |
+| открыто | Medium | `docker/agent/scripts/oh-workdir-proxy.py:146` | `_pipe` закрывает оба сокета после 300 с без данных. Через этот прокси идёт WebSocket чата, поэтому долгий простой/ход агента без кадров обрывает conversation. |
+| открыто | Medium | `docker/agent/scripts/ensure-openhands-settings.py:193` | Provider connection с тем же `display_name` и `base_url` считается актуальным без сверки API key. Смена `LLM_API_KEY` в `.env` и повторный bootstrap ключ не обновляют. |
+| открыто | Medium | `docker/agent/scripts/ensure-openhands-settings.py:653` | `upsert_mcp` для `1c-dev` пропускает обновление, если в JSON есть маркер description. Старый seed без `HOME`/`XDG_*` не перезаписывается, хотя `/CheckModules` и кэш toolchain от этого env зависят. |
+| открыто | Medium | `docker/agent/scripts/docker-wrapper.sh:276` | Wrapper не прокидывает `VNC_PASSWORD` (и не гарантирует runtime `HASP_SERVER_ADDR`) в `docker run`. Entrypoint тогда поднимает x11vnc с `-nopw`, даже если пароль задан в `.env` Canvas. |
+| открыто | Medium | `docker/agent/scripts/apply-proxy.sh:77` | Скрипт в конце делает `set +e`. `entrypoint.sh` сорсит его при `set -euo pipefail`, после чего ошибки nethasp/display/doctor в base-entrypoint больше не останавливают старт. |
 
 ---
 

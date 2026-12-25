@@ -22,6 +22,9 @@ def _pipe_one(src: socket.socket, dst: socket.socket) -> None:
         while True:
             try:
                 data = src.recv(65536)
+            except TimeoutError:
+                # Idle MCP/SSE is not EOF. Keep waiting for the next frame.
+                continue
             except OSError:
                 break
             if not data:
@@ -39,7 +42,10 @@ def _pipe_one(src: socket.socket, dst: socket.socket) -> None:
 
 def _handle(client: socket.socket, remote_host: str, remote_port: int) -> None:
     try:
+        # timeout applies to connect only; leftover socket timeout would
+        # abort idle SSE (tools/list) after a few seconds of silence.
         upstream = socket.create_connection((remote_host, remote_port), timeout=5)
+        upstream.settimeout(None)
     except OSError:
         client.close()
         return
