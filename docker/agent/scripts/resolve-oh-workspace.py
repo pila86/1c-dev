@@ -80,6 +80,30 @@ def conversation_profile_id(base: str, key: str, conv_id: str) -> str | None:
     return None
 
 
+def is_safe_slug(slug: str) -> bool:
+    """Profile/project slug must be a single path segment."""
+    if not slug or slug in {".", ".."}:
+        return False
+    if "/" in slug or "\\" in slug or "\x00" in slug:
+        return False
+    return os.path.basename(slug) == slug
+
+
+def contained_project_path(root: str, slug: str) -> str | None:
+    """Return real path of root/slug if it stays inside root."""
+    if not is_safe_slug(slug):
+        return None
+    root_real = os.path.realpath(root)
+    candidate = os.path.realpath(os.path.join(root_real, slug))
+    try:
+        common = os.path.commonpath([root_real, candidate])
+    except ValueError:
+        return None
+    if common != root_real:
+        return None
+    return candidate
+
+
 def hyphenate_compact_uuid(value: str) -> str:
     """runtime-data dirs use UUID without dashes."""
     hex_only = value.replace("-", "")
@@ -119,6 +143,9 @@ def main() -> int:
     if not default_slug:
         log("ERROR: OH_DEFAULT_PROJECT is empty")
         return 1
+    if not is_safe_slug(default_slug):
+        log(f"ERROR: unsafe OH_DEFAULT_PROJECT slug: {default_slug!r}")
+        return 1
 
     if not profile_id and conv_id:
         for _ in range(8):
@@ -127,22 +154,33 @@ def main() -> int:
                 break
             time.sleep(0.1)
 
-    slug = default_slug
-    name: str | None = None
-    if profile_id:
-        name = profile_name_by_id(base, key, profile_id)
-        if name and name != "default":
-            slug = name
+    if not profile_id:
         log(
-            f"profile_id={profile_id} name={name!r} conv={conv_id or '-'} → slug={slug}"
+            "ERROR: no agent profile id "
+            f"(conv={conv_id or '-'}); refuse OH_DEFAULT_PROJECT fallback"
         )
-    else:
-        log(
-            f"WARN: no profile id (conv={conv_id or '-'}); "
-            f"using OH_DEFAULT_PROJECT={default_slug}"
-        )
+        return 1
 
-    path = f"{root}/{slug}"
+    name: str | None = None
+    for _ in range(8):
+        name = profile_name_by_id(base, key, profile_id)
+        if name:
+            break
+        time.sleep(0.1)
+    if not name:
+        log(
+            f"ERROR: cannot resolve agent profile name for id={profile_id} "
+            f"(conv={conv_id or '-'}); refuse OH_DEFAULT_PROJECT fallback"
+        )
+        return 1
+
+    slug = default_slug if name == "default" else name
+    log(f"profile_id={profile_id} name={name!r} conv={conv_id or '-'} → slug={slug}")
+
+    path = contained_project_path(root, slug)
+    if path is None:
+        log(f"ERROR: project slug escapes OH_WORKSPACES_ROOT: {slug!r}")
+        return 1
     if not os.path.isdir(path):
         log(f"ERROR: project path is not a directory: {path}")
         return 1

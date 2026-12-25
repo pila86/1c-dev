@@ -92,33 +92,27 @@ resolve_repo_host() {
   local path=""
   local args=()
   if [[ ! -f "$RESOLVE_PY" ]]; then
-    printf '[docker-wrapper] WARN: resolve script missing (%s)\n' "$RESOLVE_PY" >&2
-  else
-    if [[ -n "$profile_id" ]]; then
-      args+=(--profile-id "$profile_id")
-    fi
-    if [[ -n "$conv_id" ]]; then
-      args+=(--conversation-id "$conv_id")
-    fi
-    if [[ ${#args[@]} -gt 0 ]]; then
-      if path="$(python3 "$RESOLVE_PY" "${args[@]}")"; then
-        if [[ -n "$path" ]]; then
-          printf '%s\n' "$path"
-          return 0
-        fi
-      else
-        printf '[docker-wrapper] ERROR: resolve-oh-workspace failed\n' >&2
-        return 1
-      fi
-    fi
-  fi
-  local def="${OH_DEFAULT_PROJECT:-}"
-  if [[ -z "$WORKSPACES_ROOT" || -z "$def" ]]; then
-    printf '[docker-wrapper] ERROR: cannot resolve workspace (root=%q default=%q)\n' \
-      "$WORKSPACES_ROOT" "$def" >&2
+    printf '[docker-wrapper] ERROR: resolve script missing (%s)\n' "$RESOLVE_PY" >&2
     return 1
   fi
-  printf '%s/%s\n' "${WORKSPACES_ROOT%/}" "$def"
+  if [[ -n "$profile_id" ]]; then
+    args+=(--profile-id "$profile_id")
+  fi
+  if [[ -n "$conv_id" ]]; then
+    args+=(--conversation-id "$conv_id")
+  fi
+  if [[ ${#args[@]} -eq 0 ]]; then
+    printf '[docker-wrapper] ERROR: cannot resolve workspace (no profile id, no conversation id)\n' >&2
+    return 1
+  fi
+  if path="$(python3 "$RESOLVE_PY" "${args[@]}")"; then
+    if [[ -n "$path" ]]; then
+      printf '%s\n' "$path"
+      return 0
+    fi
+  fi
+  printf '[docker-wrapper] ERROR: resolve-oh-workspace failed\n' >&2
+  return 1
 }
 
 # Canvas persistence is 10001-owned; conversation runs as host uid and must write
