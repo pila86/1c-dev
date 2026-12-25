@@ -149,6 +149,7 @@ services:
       BSLLS_MCP_PORT: "18767"
       BSLLS_JAR: /data/bsl-language-server.jar
       BSLLS_DOWNLOAD_URL: ${BSLLS_DOWNLOAD_URL:-https://github.com/1c-syntax/bsl-language-server/releases/download/v1.1.0-rc.9/bsl-language-server-1.1.0-rc.9-exec.jar}
+      BSLLS_SHA256: ${BSLLS_SHA256:-9d93da9964cc2e17eb1c790512666e1684ba12a396f1aac6b7fc3ec7ec25f227}
       HTTP_PROXY: ${HTTP_PROXY:-}
       HTTPS_PROXY: ${HTTPS_PROXY:-}
       NO_PROXY: ${NO_PROXY:-localhost,127.0.0.1,::1,.local}
