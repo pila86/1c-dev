@@ -143,9 +143,11 @@ def _replace_content_length(header_blob: bytes, length: int) -> bytes:
 def _pipe(a: socket.socket, b: socket.socket) -> None:
     try:
         while True:
-            r, _, _ = select.select([a, b], [], [], 300)
+            # Idle WebSocket/HTTP is not EOF. Agent-server pings, but this
+            # proxy must keep waiting even when a stream stays silent.
+            r, _, _ = select.select([a, b], [], [])
             if not r:
-                break
+                continue
             for src in r:
                 dst = b if src is a else a
                 try:
