@@ -1,7 +1,31 @@
 #!/usr/bin/env bash
 # Normalize HTTP(S) proxy env for curl/git/pip/java/node.
 # Accepts HTTP_PROXY/HTTPS_PROXY/NO_PROXY (and lowercase) or /etc/1c-agent/proxy.env.
+# Sourced from entrypoint.* — save/restore caller errexit (base uses set -e, OH does not).
+_apply_proxy_caller_flags="$-"
 set -euo pipefail
+
+_apply_proxy_restore_caller_flags() {
+  [[ -z "${_apply_proxy_caller_flags+x}" ]] && return
+  local saved="$_apply_proxy_caller_flags"
+  unset _apply_proxy_caller_flags
+  if [[ "$saved" == *e* ]]; then
+    set -e
+  else
+    set +e
+  fi
+  if [[ "$saved" == *u* ]]; then
+    set -u
+  else
+    set +u
+  fi
+  if [[ "$saved" == *o* ]]; then
+    set -o pipefail
+  else
+    set +o pipefail
+  fi
+}
+trap '_apply_proxy_restore_caller_flags' RETURN EXIT
 
 _proxy_log() { printf '[agent-proxy] %s\n' "$*"; }
 
@@ -73,9 +97,6 @@ if command -v git >/dev/null 2>&1; then
   [[ -n "${HTTP_PROXY:-}" ]] && _git_proxy http.proxy "$HTTP_PROXY"
   [[ -n "${HTTPS_PROXY:-}" ]] && _git_proxy https.proxy "$HTTPS_PROXY"
 fi
-# Do not leak `set -e` into callers that source this file.
-set +e
-
 
 # Java (1cedtcli / toolchain jars) — only append if not already present.
 if [[ -n "${HTTP_PROXY:-}${HTTPS_PROXY:-}" ]]; then
