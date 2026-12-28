@@ -35,6 +35,7 @@ from core.project.result import build_scope_summary
 from core.publish import run_down, run_up, run_url
 from core.templates import templates_list
 from core.toolchain.resolve import resolve_apache_home
+from tests.helpers_publish import ibsrv_memlock_skip_reason
 
 _MAX_TEMPLATE_CF_BYTES = 30_000_000
 
@@ -123,6 +124,8 @@ def _can_signal(pid: int) -> bool:
 
 def _soft_publish_ibsrv(shop: Path, discovery: DiscoveryResult) -> None:
     if not discovery.ibsrv.found or discovery.ibsrv.path is None:
+        return
+    if ibsrv_memlock_skip_reason() is not None:
         return
 
     port = _free_port()

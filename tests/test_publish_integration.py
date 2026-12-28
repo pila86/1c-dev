@@ -18,6 +18,7 @@ from adapters.platform_ibcmd.constants import IB_MARKER
 from core.build import run_build
 from core.publish import run_down, run_up, run_url
 from tests.helpers_project import bootstrap_configuration_project
+from tests.helpers_publish import ibsrv_memlock_skip_reason
 
 
 def _free_port() -> int:
@@ -79,12 +80,15 @@ def _can_signal(pid: int) -> bool:
 
 @pytest.mark.integration
 def test_publish_ibsrv_http_accessible(tmp_path: Path) -> None:
-    """build → publish.up → GET url → 200; skip without ibcmd/ibsrv."""
+    """build → publish.up → GET url → 200; skip without ibcmd/ibsrv/memlock."""
     discovery = discover_environment()
     if not discovery.ibcmd.found or discovery.ibcmd.path is None:
         pytest.skip("ibcmd не найден — publish integration пропущен")
     if not discovery.ibsrv.found or discovery.ibsrv.path is None:
         pytest.skip("ibsrv не найден — publish integration пропущен")
+    memlock_skip = ibsrv_memlock_skip_reason()
+    if memlock_skip is not None:
+        pytest.skip(memlock_skip)
 
     target = tmp_path / "shop"
     target.mkdir()
