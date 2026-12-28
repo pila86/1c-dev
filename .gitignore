@@ -36,6 +36,9 @@ Thumbs.db
 .patterns-ab/
 .opencode-it/
 
+# Accidental 1c-dev init in the tool repo itself
+/.1c-dev/
+
 # LLM creds for integration / agent tests
 tests/.env.integration
 

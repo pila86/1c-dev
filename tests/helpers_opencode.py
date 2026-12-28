@@ -5,8 +5,13 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import ssl
 import subprocess
+import sys
+import tempfile
 import time
+import urllib.error
+import urllib.request
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -14,9 +19,37 @@ from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DATA_ROOT = REPO_ROOT / ".opencode-it"
+# Run artifacts live outside the tool repo so init/MCP cannot walk up into it.
+DATA_ROOT = Path(
+    os.environ.get("ONEC_OPENCODE_IT_DIR")
+    or (Path(tempfile.gettempdir()) / "1c-dev-opencode-it")
+)
 ENV_INTEGRATION = REPO_ROOT / "tests" / ".env.integration"
 LLM_LOCK = DATA_ROOT / "llm.lock"
+_REPO_MANIFEST = REPO_ROOT / ".1c-dev" / "project.yaml"
+_LLM_PROBE: tuple[bool, str] | None = None
+_LLM_PROBE_TIMEOUT_SEC = 15.0
+_AUTH_SKIP_MARKERS = (
+    "unauthorized",
+    "invalid api key",
+    "invalid token",
+    "token expired",
+    "срок действия токена",
+    "недействительный или отозванный токен",
+    "недействительный токен",
+)
+_UNAVAILABLE_SKIP_MARKERS = (
+    "model not found",
+    "model_not_found",
+    "does not exist",
+    "unavailable",
+    "connection refused",
+    "name or service not known",
+    "timed out",
+    "nodename nor servname",
+    "temporary failure in name resolution",
+    "network is unreachable",
+)
 
 # Keys merged from file + process env (process wins).
 _LLM_ENV_KEYS: frozenset[str] = frozenset(
@@ -137,7 +170,177 @@ def llm_ready() -> tuple[bool, str]:
             "нет LLM_BASE_URL/LLM_API_KEY "
             f"(process env или {ENV_INTEGRATION})",
         )
-    return True, "ok"
+    return probe_llm(env)
+
+
+def reset_llm_probe_cache() -> None:
+    """Drop cached LLM probe result (unit tests)."""
+    global _LLM_PROBE
+    _LLM_PROBE = None
+
+
+def probe_llm(env: dict[str, str] | None = None) -> tuple[bool, str]:
+    """Check custom LLM endpoint auth/availability. Cached for the pytest session."""
+    global _LLM_PROBE
+    if _LLM_PROBE is not None:
+        return _LLM_PROBE
+    settings = env if env is not None else load_llm_env()
+    _LLM_PROBE = _probe_llm_uncached(settings)
+    return _LLM_PROBE
+
+
+def infra_skip_reason_from_run(run_dir: Path) -> str | None:
+    """Skip reason if OpenCode failed because the model/token is unusable."""
+    chunks: list[str] = []
+    for name in ("agent.jsonl", "agent.stderr.log", "agent.transcript.md"):
+        path = run_dir / name
+        if path.is_file():
+            chunks.append(path.read_text(encoding="utf-8", errors="replace"))
+    return classify_llm_infra_failure("\n".join(chunks))
+
+
+def classify_llm_infra_failure(text: str) -> str | None:
+    """Return skip reason for auth/availability failures, else None."""
+    if not text.strip():
+        return None
+    lowered = text.lower()
+    status = _extract_http_status(text)
+    if status in {401, 403} or any(marker in lowered for marker in _AUTH_SKIP_MARKERS):
+        return "LLM токен недействителен или истёк — opencode skip"
+    if status in {404, 408, 429, 500, 502, 503, 504}:
+        return f"LLM модель недоступна (HTTP {status}) — opencode skip"
+    if any(marker in lowered for marker in _UNAVAILABLE_SKIP_MARKERS):
+        return "LLM модель недоступна — opencode skip"
+    if '"type":"error"' in lowered.replace(" ", "") and (
+        "apierror" in lowered or "provider" in lowered
+    ):
+        if status is not None and status >= 400:
+            return f"LLM API ошибка HTTP {status} — opencode skip"
+    return None
+
+
+def _extract_http_status(text: str) -> int | None:
+    """Best-effort HTTP status from OpenCode JSONL / error text."""
+    for line in text.splitlines():
+        raw = line.strip()
+        if not raw.startswith("{"):
+            continue
+        try:
+            ev = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        err = ev.get("error") if isinstance(ev, dict) else None
+        data = err.get("data") if isinstance(err, dict) else None
+        if isinstance(data, dict):
+            code = data.get("statusCode") or data.get("status")
+            if isinstance(code, int):
+                return code
+    lowered = text.lower()
+    for code in (401, 403, 404, 408, 429, 500, 502, 503, 504):
+        if f"http {code}" in lowered or f"statuscode\":{code}" in lowered.replace(" ", ""):
+            return code
+        if f'"statuscode": {code}' in lowered:
+            return code
+    return None
+
+
+def _llm_ssl_verify(env: dict[str, str]) -> bool:
+    raw = (env.get("LLM_VERIFY_SSL") or "true").strip().lower()
+    return raw not in {"0", "false", "no", "off"}
+
+
+def _llm_opener(env: dict[str, str]) -> urllib.request.OpenerDirector:
+    handlers: list[urllib.request.BaseHandler] = []
+    http_proxy = env.get("HTTP_PROXY") or env.get("http_proxy")
+    https_proxy = env.get("HTTPS_PROXY") or env.get("https_proxy") or http_proxy
+    if http_proxy or https_proxy:
+        handlers.append(
+            urllib.request.ProxyHandler(
+                {
+                    "http": http_proxy or https_proxy or "",
+                    "https": https_proxy or http_proxy or "",
+                }
+            )
+        )
+    if not _llm_ssl_verify(env):
+        handlers.append(
+            urllib.request.HTTPSHandler(context=ssl._create_unverified_context())
+        )
+    return urllib.request.build_opener(*handlers)
+
+
+def _llm_request(
+    env: dict[str, str],
+    url: str,
+    *,
+    payload: dict[str, Any] | None = None,
+) -> tuple[int, str]:
+    data = None if payload is None else json.dumps(payload).encode("utf-8")
+    headers = {
+        "Authorization": f"Bearer {env['LLM_API_KEY']}",
+        "Accept": "application/json",
+    }
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(
+        url,
+        data=data,
+        headers=headers,
+        method="GET" if data is None else "POST",
+    )
+    opener = _llm_opener(env)
+    try:
+        with opener.open(req, timeout=_LLM_PROBE_TIMEOUT_SEC) as resp:
+            body = resp.read().decode("utf-8", "replace")
+            return int(resp.status), body
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", "replace")
+        return int(exc.code), body
+
+
+def _probe_llm_uncached(env: dict[str, str]) -> tuple[bool, str]:
+    base = (env.get("LLM_BASE_URL") or "").rstrip("/")
+    model = (env.get("LLM_MODEL") or "").strip()
+    if "/" in model:
+        model = model.split("/", 1)[-1]
+    try:
+        status, body = _llm_request(env, f"{base}/models")
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        return False, f"LLM endpoint недоступен ({exc.__class__.__name__}) — opencode skip"
+    if status in {401, 403}:
+        return False, "LLM токен недействителен или истёк — opencode skip"
+    if status == 200:
+        if model and model not in body:
+            # Some gateways omit ids or wrap them; fall through to a cheap completion.
+            pass
+        else:
+            return True, "ok"
+    elif status not in {404, 405}:
+        if status >= 500 or status in {408, 429}:
+            return False, f"LLM модель недоступна (HTTP {status}) — opencode skip"
+        # Unexpected /models response: verify with a 1-token completion.
+    try:
+        status, body = _llm_request(
+            env,
+            f"{base}/chat/completions",
+            payload={
+                "model": model,
+                "messages": [{"role": "user", "content": "ping"}],
+                "max_tokens": 1,
+            },
+        )
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        return False, f"LLM endpoint недоступен ({exc.__class__.__name__}) — opencode skip"
+    if status in {401, 403}:
+        return False, "LLM токен недействителен или истёк — opencode skip"
+    if status == 200:
+        return True, "ok"
+    reason = classify_llm_infra_failure(f"HTTP {status} {body}")
+    if reason:
+        return False, reason
+    if status == 404 or "model" in body.lower():
+        return False, "LLM модель недоступна — opencode skip"
+    return False, f"LLM probe failed (HTTP {status}) — opencode skip"
 
 
 @contextmanager
@@ -204,10 +407,29 @@ def _openai_compatible_provider(env: dict[str, str]) -> dict[str, Any] | None:
     }
 
 
+def onec_dev_bin() -> str:
+    """Absolute ``1c-dev`` next to the current interpreter (Poetry venv).
+
+    ``poetry -C <repo> run`` switches cwd to the tool repository, so init/MCP
+    would operate on the wrong tree. The venv script keeps the caller cwd.
+    """
+    bindir = Path(sys.executable).resolve().parent
+    names = ("1c-dev.exe", "1c-dev") if sys.platform == "win32" else ("1c-dev",)
+    for name in names:
+        candidate = bindir / name
+        if candidate.is_file():
+            return str(candidate)
+    found = shutil.which("1c-dev")
+    if found:
+        return found
+    raise FileNotFoundError(
+        "1c-dev не найден рядом с интерпретатором pytest; запускайте через poetry run"
+    )
+
+
 def write_opencode_config(workspace: Path, *, steps: int | None = None) -> str:
     """Write opencode.json with 1c-dev MCP (+ custom provider if needed). Return model id."""
     env = load_llm_env()
-    poetry = shutil.which("poetry") or "poetry"
     steps_n = steps
     if steps_n is None:
         raw = env.get("LLM_STEPS") or "40"
@@ -220,7 +442,7 @@ def write_opencode_config(workspace: Path, *, steps: int | None = None) -> str:
         "mcp": {
             "1c-dev": {
                 "type": "local",
-                "command": [poetry, "-C", str(REPO_ROOT), "run", "1c-dev", "mcp"],
+                "command": [onec_dev_bin(), "mcp"],
                 "enabled": True,
             }
         },
@@ -256,12 +478,9 @@ def prepare_workspace(
     if workspace.exists():
         shutil.rmtree(workspace)
     workspace.mkdir(parents=True)
+    repo_had_manifest = _REPO_MANIFEST.is_file()
     cmd = [
-        "poetry",
-        "-C",
-        str(REPO_ROOT),
-        "run",
-        "1c-dev",
+        onec_dev_bin(),
         "init",
         "--type",
         "configuration",
@@ -273,6 +492,11 @@ def prepare_workspace(
         "none",
     ]
     subprocess.run(cmd, cwd=workspace, check=True)
+    manifest = workspace / ".1c-dev" / "project.yaml"
+    if not manifest.is_file():
+        raise RuntimeError(f"init не создал манифест в workspace: {manifest}")
+    if not repo_had_manifest and _REPO_MANIFEST.is_file():
+        raise RuntimeError("init засорил корень репозитория: .1c-dev/project.yaml")
     (run_dir / "prompt.md").write_text(prompt, encoding="utf-8")
     model_id = write_opencode_config(workspace, steps=steps)
     (run_dir / "model.txt").write_text(model_id + "\n", encoding="utf-8")
@@ -470,7 +694,7 @@ def run_opencode(
 
 
 def new_run_dir(scenario: str) -> Path:
-    """Create timestamped run directory under .opencode-it/runs/."""
+    """Create timestamped run directory under the temp OpenCode data root."""
     ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     safe = "".join(c if c.isalnum() or c in "-_" else "-" for c in scenario)
     path = DATA_ROOT / "runs" / f"{safe}-{ts}"

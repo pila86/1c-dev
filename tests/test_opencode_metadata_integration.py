@@ -2,7 +2,8 @@
 
 Маркер ``opencode`` — нужен ``opencode``, ``LLM_MODEL`` (process env или
 ``tests/.env.integration``). Для ``opencode/*`` URL/key не нужны; для
-openai-compatible — ``LLM_BASE_URL`` + ``LLM_API_KEY``. Без настроек — skip.
+openai-compatible — ``LLM_BASE_URL`` + ``LLM_API_KEY``. Без настроек,
+недоступной модели или недействительного/просроченного токена — skip.
 Локальная LLM: один поток (helpers_opencode.llm_stream_lock).
 
 Сценарии (по возрастанию сложности):
@@ -20,6 +21,7 @@ import pytest
 
 from tests.helpers_opencode import (
     assert_object_exists,
+    infra_skip_reason_from_run,
     llm_ready,
     new_run_dir,
     prepare_workspace,
@@ -36,6 +38,15 @@ def _require_llm() -> None:
     ok, reason = llm_ready()
     if not ok:
         pytest.skip(reason)
+
+
+def _run_opencode_or_skip(run_dir: Path, *, timeout_sec: float) -> int:
+    """Run OpenCode; skip when the provider token/model is unusable."""
+    code = run_opencode(run_dir, timeout_sec=timeout_sec)
+    reason = infra_skip_reason_from_run(run_dir)
+    if reason is not None:
+        pytest.skip(reason)
+    return code
 
 
 def _run_stats(run_dir: Path) -> dict[str, int | str]:
@@ -212,7 +223,7 @@ def test_opencode_create_catalog() -> None:
     _require_llm()
     run_dir = new_run_dir("catalog")
     prepare_workspace(run_dir, prompt=PROMPT_CATALOG, steps=25)
-    code = run_opencode(run_dir, timeout_sec=900)
+    code = _run_opencode_or_skip(run_dir, timeout_sec=900)
     ws = run_dir / "workspace"
     path = assert_object_exists(ws, "Catalogs", "Товары")
     _write_report(run_dir, code, [f"- catalog: {path}"])
@@ -224,7 +235,7 @@ def test_opencode_create_common_module() -> None:
     _require_llm()
     run_dir = new_run_dir("common-module")
     prepare_workspace(run_dir, prompt=PROMPT_COMMON_MODULE, steps=25)
-    code = run_opencode(run_dir, timeout_sec=900)
+    code = _run_opencode_or_skip(run_dir, timeout_sec=900)
     ws = run_dir / "workspace"
     path = assert_object_exists(ws, "CommonModules", "СлужебныйСервер")
     _write_report(run_dir, code, [f"- module: {path}"])
@@ -236,7 +247,7 @@ def test_opencode_create_enum() -> None:
     _require_llm()
     run_dir = new_run_dir("enum")
     prepare_workspace(run_dir, prompt=PROMPT_ENUM, steps=25)
-    code = run_opencode(run_dir, timeout_sec=900)
+    code = _run_opencode_or_skip(run_dir, timeout_sec=900)
     ws = run_dir / "workspace"
     path = assert_object_exists(ws, "Enums", "СтатусыЗаказа")
     text = path.read_text(encoding="utf-8-sig")
@@ -255,7 +266,7 @@ def test_opencode_create_constant() -> None:
     _require_llm()
     run_dir = new_run_dir("constant")
     prepare_workspace(run_dir, prompt=PROMPT_CONSTANT, steps=25)
-    code = run_opencode(run_dir, timeout_sec=900)
+    code = _run_opencode_or_skip(run_dir, timeout_sec=900)
     ws = run_dir / "workspace"
     path = assert_object_exists(ws, "Constants", "СтавкаНДС")
     text = path.read_text(encoding="utf-8-sig")
@@ -273,7 +284,7 @@ def test_opencode_create_document_with_tabular() -> None:
     _require_llm()
     run_dir = new_run_dir("document")
     prepare_workspace(run_dir, prompt=PROMPT_DOCUMENT, steps=40)
-    code = run_opencode(run_dir, timeout_sec=1200)
+    code = _run_opencode_or_skip(run_dir, timeout_sec=1200)
     ws = run_dir / "workspace"
     cat = assert_object_exists(ws, "Catalogs", "Контрагенты")
     doc = assert_object_exists(ws, "Documents", "Заказ")
@@ -298,7 +309,7 @@ def test_opencode_create_information_register() -> None:
     _require_llm()
     run_dir = new_run_dir("info-register")
     prepare_workspace(run_dir, prompt=PROMPT_INFO_REGISTER, steps=40)
-    code = run_opencode(run_dir, timeout_sec=1200)
+    code = _run_opencode_or_skip(run_dir, timeout_sec=1200)
     ws = run_dir / "workspace"
     cat = assert_object_exists(ws, "Catalogs", "Товары")
     reg = assert_object_exists(ws, "InformationRegisters", "ЦеныТоваров")
@@ -325,7 +336,7 @@ def test_opencode_create_ref_dimension() -> None:
     _require_llm()
     run_dir = new_run_dir("ref-dimension")
     prepare_workspace(run_dir, prompt=PROMPT_REF_DIMENSION, steps=40)
-    code = run_opencode(run_dir, timeout_sec=1200)
+    code = _run_opencode_or_skip(run_dir, timeout_sec=1200)
     ws = run_dir / "workspace"
     cat = assert_object_exists(ws, "Catalogs", "Товары")
     reg = assert_object_exists(ws, "InformationRegisters", "ОстаткиПоТовару")
@@ -352,7 +363,7 @@ def test_opencode_create_subsystem_with_content() -> None:
     _require_llm()
     run_dir = new_run_dir("subsystem")
     prepare_workspace(run_dir, prompt=PROMPT_SUBSYSTEM, steps=40)
-    code = run_opencode(run_dir, timeout_sec=1200)
+    code = _run_opencode_or_skip(run_dir, timeout_sec=1200)
     ws = run_dir / "workspace"
     cat = assert_object_exists(ws, "Catalogs", "Товары")
     sub = assert_object_exists(ws, "Subsystems", "Склад")
@@ -378,7 +389,7 @@ def test_opencode_create_accumulation_register_and_registrar() -> None:
     _require_llm()
     run_dir = new_run_dir("accum-register")
     prepare_workspace(run_dir, prompt=PROMPT_REGISTER, steps=60)
-    code = run_opencode(run_dir, timeout_sec=1800)
+    code = _run_opencode_or_skip(run_dir, timeout_sec=1800)
     ws = run_dir / "workspace"
 
     cat = assert_object_exists(ws, "Catalogs", "Товары")
