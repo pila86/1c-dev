@@ -170,6 +170,33 @@ def wait_ready() -> None:
     sys.exit(1)
 
 
+def desired_provider_connection() -> dict[str, Any]:
+    """Payload for create/update. GET never returns api_key, so bootstrap always writes it."""
+    return {
+        "display_name": LLM_PROVIDER_NAME,
+        "provider": LLM_PROVIDER or "openai",
+        "api_key": LLM_API_KEY,
+        "base_url": LLM_BASE_URL,
+    }
+
+
+def find_provider_connection(conns: list[Any]) -> dict[str, Any] | None:
+    """Pick the seeded connection by display_name; prefer the current base_url if duplicated."""
+    named: dict[str, Any] | None = None
+    for c in conns:
+        if not isinstance(c, dict):
+            continue
+        name = (c.get("display_name") or "").strip()
+        if name != LLM_PROVIDER_NAME:
+            continue
+        base = (c.get("base_url") or "").rstrip("/")
+        if base == LLM_BASE_URL:
+            return c
+        if named is None:
+            named = c
+    return named
+
+
 def ensure_provider_connection() -> str | None:
     if not LLM_BASE_URL:
         log("LLM_BASE_URL empty — skip provider/profile seed")
@@ -185,22 +212,22 @@ def ensure_provider_connection() -> str | None:
     if not isinstance(conns, list):
         conns = []
 
-    for c in conns:
-        if not isinstance(c, dict):
-            continue
-        name = (c.get("display_name") or "").strip()
-        base = (c.get("base_url") or "").rstrip("/")
-        if name == LLM_PROVIDER_NAME and base == LLM_BASE_URL:
-            cid = c.get("id")
-            log(f"Provider '{LLM_PROVIDER_NAME}' already ok — id={cid}")
-            return str(cid) if cid else None
+    body = desired_provider_connection()
+    existing = find_provider_connection(conns)
+    if existing is not None:
+        cid = existing.get("id")
+        if not cid:
+            log(f"ERROR: provider '{LLM_PROVIDER_NAME}' has no id")
+            return None
+        # List responses expose api_key_set only. PATCH keeps Canvas in sync with .env
+        # after LLM_API_KEY / LLM_BASE_URL / LLM_PROVIDER rotation.
+        code, updated = api("PATCH", f"/api/llm/provider-connections/{cid}", body)
+        if code not in (200, 201) or not isinstance(updated, dict):
+            log(f"ERROR: update provider-connection HTTP {code}: {updated}")
+            return None
+        log(f"Provider '{LLM_PROVIDER_NAME}' synced (id={cid})")
+        return str(cid)
 
-    body = {
-        "display_name": LLM_PROVIDER_NAME,
-        "provider": LLM_PROVIDER or "openai",
-        "api_key": LLM_API_KEY,
-        "base_url": LLM_BASE_URL,
-    }
     code, created = api("POST", "/api/llm/provider-connections", body)
     if code not in (200, 201) or not isinstance(created, dict) or not created.get("id"):
         log(f"ERROR: create provider-connection HTTP {code}: {created}")
