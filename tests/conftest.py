@@ -2,9 +2,20 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
+
+from tests.helpers_opencode import ENV_INTEGRATION, _parse_env_file
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Apply ONEC_* from tests/.env.integration when not set in process env."""
+    del config
+    for key, val in _parse_env_file(ENV_INTEGRATION).items():
+        if key.startswith("ONEC_") and key not in os.environ:
+            os.environ[key] = val
 
 
 @pytest.fixture
