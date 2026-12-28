@@ -12,6 +12,14 @@
 
 Backlog: [GitHub Issues](https://github.com/pila86/1c-dev/issues) / [milestones](https://github.com/pila86/1c-dev/milestones).
 
+## Скоро
+
+Coming soon / experimental preview: локальный Docker-стек с OpenHands Canvas, где агент вызывает инструменты `1c-dev` через MCP (метаданные, сборка, проверка). `1c-dev` остаётся agent-independent; OpenHands — harness, не замена Cursor/Kilocode.
+
+Нужны Docker, локальные дистрибутивы 1С/EDT, сетевой HASP и LLM. Публичных образов в первом анонсе нет. Draft PR и issue→PR в этот срез не входят.
+
+Подробности: [#185](https://github.com/pila86/1c-dev/issues/185), milestone [Autonomous agent (OpenHands)](https://github.com/pila86/1c-dev/milestone/8).
+
 ## Этапы (Done)
 
 | Milestone | Цель | Документ |
