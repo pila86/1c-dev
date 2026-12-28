@@ -116,6 +116,23 @@ def _write_yaml(
     )
 
 
+@pytest.fixture(autouse=True)
+def _ibsrv_memlock_ok_unless_tested(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Mocked ibsrv publish must not depend on host RLIMIT_MEMLOCK.
+
+    Containers often cap memlock at 8 MiB; ``run_up`` then fails closed with
+    ``1CP011`` before the test doubles run. The dedicated memlock test
+    overrides this patch.
+    """
+    monkeypatch.setattr(
+        "core.publish.run.try_raise_memlock",
+        lambda **_: (
+            True,
+            MemlockLimits(soft=64 * 1024 * 1024, hard=64 * 1024 * 1024),
+        ),
+    )
+
+
 def test_publish_up_idempotent(tmp_path: Path) -> None:
     root = _init_with_ib(tmp_path)
     _force_ibsrv_default(root)
@@ -440,6 +457,7 @@ def test_publish_up_memlock_too_low(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Docker-default memlock must fail before false-positive running:true."""
+    # Override the autouse success patch with a hard 8 MiB cap.
     root = _init_with_ib(tmp_path)
     _force_ibsrv_default(root)
     starts: list[list[str]] = []
