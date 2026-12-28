@@ -299,6 +299,17 @@ while [[ $i -le $# ]]; do
         -e "https_proxy=${_https_proxy}"
       )
     fi
+    # Canvas does not forward these. Runtime .env must reach conversation:
+    # VNC auth and HASP without image rebuild. Empty values stay unset so
+    # VNC keeps -nopw and HASP can fall back to the image bake.
+    if [[ -n "${VNC_PASSWORD:-}" ]]; then
+      printf '[docker-wrapper] VNC_PASSWORD forwarded\n' >&2
+      out+=(-e "VNC_PASSWORD=${VNC_PASSWORD}")
+    fi
+    if [[ -n "${HASP_SERVER_ADDR:-}" ]]; then
+      printf '[docker-wrapper] HASP_SERVER_ADDR forwarded\n' >&2
+      out+=(-e "HASP_SERVER_ADDR=${HASP_SERVER_ADDR}")
+    fi
     # Host entrypoint / scripts override (MCP forwarders etc.). Paths are
     # resolved by *host* dockerd via the socket — absolute on the host.
     if [[ -n "${OH_INJECT_OH_ENTRYPOINT:-}" ]]; then

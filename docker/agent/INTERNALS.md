@@ -74,6 +74,8 @@ compose up
 | `--pids-limit 4096` | ibsrv пул потоков × CPU; default 512 → core dump |
 | `--shm-size 1g` | Chromium / BrowserToolSet (иначе /dev/shm 64MiB) |
 | MCP forwarder env | `MCP_LOCAL_FORWARD=1` |
+| `VNC_PASSWORD` | из env Canvas/`.env`, если задан; иначе x11vnc `-nopw` |
+| `HASP_SERVER_ADDR` | runtime из Canvas/`.env`, если задан; иначе bake образа |
 
 В conversation `mcp-local-forward.py` слушает `127.0.0.1:1876x` и проксирует на sibling по DNS — те же URL, что в Settings (`http://127.0.0.1:…/mcp`), работают и для Canvas Test, и в чате.
 
@@ -99,7 +101,7 @@ docker port <container> 5900/tcp   # → 127.0.0.1:49153
 vncviewer 127.0.0.1:49153
 ```
 
-Это Xvfb `:99` (`1cv8`/openbox), не headless Chrome из вкладки Browser. Пароль — `VNC_PASSWORD` в env conversation (иначе `-nopw`).
+Это Xvfb `:99` (`1cv8`/openbox), не headless Chrome из вкладки Browser. Пароль — `VNC_PASSWORD` из `.env` Canvas: wrapper прокидывает его в env conversation (иначе `-nopw`). После смены пароля нужен новый чат.
 
 ## LLM
 

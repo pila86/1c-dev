@@ -12,7 +12,8 @@
 # scripts/docker-wrapper.sh (mounted as /usr/local/bin/docker) injects on docker run:
 #   keep OH empty /workspace (uploads), nest checkout at /workspace/<slug> + /workspaces/<slug>,
 #   --workdir /workspace/<slug> + oh-workdir-proxy (Canvas working_dir rewrite),
-#   --user OH_HOST_UID:OH_HOST_GID, toolchain cache/share, --network, entrypoint/scripts.
+#   --user OH_HOST_UID:OH_HOST_GID, toolchain cache/share, --network, entrypoint/scripts,
+#   runtime VNC_PASSWORD / HASP_SERVER_ADDR from Canvas env.
 # See README.
 
 name: 1c-agent
