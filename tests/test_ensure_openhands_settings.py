@@ -1,4 +1,4 @@
-"""Tests for docker/agent/scripts/ensure-openhands-settings.py provider seed."""
+"""Tests for docker/agent/scripts/ensure-openhands-settings.py bootstrap seed."""
 
 from __future__ import annotations
 
@@ -261,3 +261,161 @@ def test_empty_api_key_skips_provider_seed(
     module = _load_bootstrap(monkeypatch, canvas, LLM_API_KEY="")
     assert module.ensure_provider_connection() is None
     assert canvas.calls == []
+
+
+_WANTED_1C_DEV = {
+    "transport": "stdio",
+    "command": "/opt/1c-agent/scripts/1c-dev-mcp.sh",
+    "args": [],
+    "env": {
+        "DISPLAY": ":99",
+        "HOME": "/tmp/oh-home",
+        "XDG_CACHE_HOME": "/var/1c-agent/cache",
+        "XDG_DATA_HOME": "/var/1c-agent/share",
+        "XDG_STATE_HOME": "/tmp/oh-home/.local/state",
+    },
+    "description": "1c-dev toolchain MCP (stdio; cwd /workspace/<slug> = git checkout)",
+    "enabled": True,
+}
+
+
+class _McpCanvasStub:
+    def __init__(self) -> None:
+        self.mcp: dict[str, dict[str, Any]] = {}
+        self.calls: list[tuple[str, str, dict[str, Any] | None]] = []
+        self._httpd = HTTPServer(("127.0.0.1", 0), self._handler())
+        self.port = int(self._httpd.server_address[1])
+        self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
+        self._thread.start()
+
+    def close(self) -> None:
+        self._httpd.shutdown()
+        self._httpd.server_close()
+
+    def settings_payload(self) -> dict[str, Any]:
+        public: dict[str, Any] = {}
+        for key, entry in self.mcp.items():
+            item = dict(entry)
+            env = item.get("env")
+            if isinstance(env, dict):
+                item["env"] = {env_key: "**********" for env_key in env}
+            public[key] = item
+        return {"agent_settings": {"mcp_config": public}}
+
+    def _handler(self) -> type[BaseHTTPRequestHandler]:
+        stub = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:  # noqa: A003
+                return
+
+            def _read_json(self) -> dict[str, Any] | None:
+                length = int(self.headers.get("Content-Length") or 0)
+                if length <= 0:
+                    return None
+                raw = self.rfile.read(length)
+                payload = json.loads(raw.decode("utf-8"))
+                return payload if isinstance(payload, dict) else None
+
+            def _send(self, code: int, payload: Any) -> None:
+                raw = json.dumps(payload).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def do_GET(self) -> None:  # noqa: N802
+                stub.calls.append(("GET", self.path, None))
+                if self.path == "/api/settings":
+                    self._send(200, stub.settings_payload())
+                    return
+                self._send(404, {"error": self.path})
+
+            def do_DELETE(self) -> None:  # noqa: N802
+                stub.calls.append(("DELETE", self.path, None))
+                prefix = "/api/settings/mcp/"
+                if self.path.startswith(prefix):
+                    stub.mcp.pop(self.path[len(prefix) :], None)
+                    self._send(200, {})
+                    return
+                self._send(404, {"error": self.path})
+
+            def do_POST(self) -> None:  # noqa: N802
+                body = self._read_json()
+                stub.calls.append(("POST", self.path, body))
+                prefix = "/api/settings/mcp/"
+                if self.path.startswith(prefix) and body is not None:
+                    stub.mcp[self.path[len(prefix) :]] = dict(body)
+                    self._send(201, body)
+                    return
+                self._send(404, {"error": self.path})
+
+        return Handler
+
+
+@pytest.fixture
+def mcp_canvas() -> Iterator[_McpCanvasStub]:
+    stub = _McpCanvasStub()
+    try:
+        yield stub
+    finally:
+        stub.close()
+
+
+def _load_mcp_bootstrap(monkeypatch: pytest.MonkeyPatch, canvas: _McpCanvasStub):
+    return _load_bootstrap(
+        monkeypatch,
+        canvas,  # type: ignore[arg-type]
+        DISPLAY=":99",
+        HOME="/tmp/oh-home",
+        XDG_CACHE_HOME="/var/1c-agent/cache",
+        XDG_DATA_HOME="/var/1c-agent/share",
+        XDG_STATE_HOME="/tmp/oh-home/.local/state",
+        MCP_HTTP_SERVERS="",
+    )
+
+
+def test_mcp_matches_rejects_cwd_marker_without_home_xdg(
+    monkeypatch: pytest.MonkeyPatch, mcp_canvas: _McpCanvasStub
+) -> None:
+    module = _load_mcp_bootstrap(monkeypatch, mcp_canvas)
+    stale = dict(_WANTED_1C_DEV)
+    stale["env"] = {"DISPLAY": ":99"}
+    assert module.mcp_matches(stale, _WANTED_1C_DEV) is False
+
+
+def test_mcp_matches_accepts_redacted_env_when_keys_present(
+    monkeypatch: pytest.MonkeyPatch, mcp_canvas: _McpCanvasStub
+) -> None:
+    module = _load_mcp_bootstrap(monkeypatch, mcp_canvas)
+    current = dict(_WANTED_1C_DEV)
+    current["env"] = {key: "**********" for key in _WANTED_1C_DEV["env"]}
+    assert module.mcp_matches(current, _WANTED_1C_DEV) is True
+
+
+def test_upsert_replaces_1c_dev_seed_missing_cache_env(
+    monkeypatch: pytest.MonkeyPatch, mcp_canvas: _McpCanvasStub
+) -> None:
+    mcp_canvas.mcp["1c-dev"] = {
+        "transport": "stdio",
+        "command": "/opt/1c-agent/scripts/1c-dev-mcp.sh",
+        "args": [],
+        "env": {"DISPLAY": ":99"},
+        "description": "1c-dev toolchain MCP (stdio; cwd /workspace/<slug> = git checkout)",
+        "enabled": True,
+    }
+    module = _load_mcp_bootstrap(monkeypatch, mcp_canvas)
+    module.upsert_mcp("1c-dev", _WANTED_1C_DEV)
+    assert [call[0] for call in mcp_canvas.calls] == ["GET", "DELETE", "POST"]
+    assert mcp_canvas.mcp["1c-dev"]["env"] == _WANTED_1C_DEV["env"]
+
+
+def test_upsert_skips_1c_dev_when_redacted_env_keys_match(
+    monkeypatch: pytest.MonkeyPatch, mcp_canvas: _McpCanvasStub
+) -> None:
+    mcp_canvas.mcp["1c-dev"] = dict(_WANTED_1C_DEV)
+    module = _load_mcp_bootstrap(monkeypatch, mcp_canvas)
+    module.upsert_mcp("1c-dev", _WANTED_1C_DEV)
+    assert [call[0] for call in mcp_canvas.calls] == ["GET"]
+    assert mcp_canvas.mcp["1c-dev"]["env"] == _WANTED_1C_DEV["env"]

@@ -383,22 +383,53 @@ def mcp_entry(settings: dict[str, Any], key: str) -> dict[str, Any] | None:
     return None
 
 
-def mcp_ok(settings: dict[str, Any], key: str, marker: str) -> bool:
-    entry = mcp_entry(settings, key)
-    if not entry:
-        return False
-    if entry.get("enabled") is False:
-        return False
-    blob = json.dumps(entry, ensure_ascii=False)
-    return marker in blob
+# Canvas GET /api/settings hides MCP env values; keys stay visible.
+_MCP_ENV_REDACTED = "**********"
 
 
-def upsert_mcp(key: str, body: dict[str, Any], marker: str) -> None:
+def _mcp_env_hidden(value: Any) -> bool:
+    if not isinstance(value, str) or not value:
+        return False
+    return value == _MCP_ENV_REDACTED or value.startswith("gAAAA")
+
+
+def mcp_matches(entry: dict[str, Any] | None, wanted: dict[str, Any]) -> bool:
+    """True when the seeded MCP contract is already present.
+
+    A description marker is not enough: stdio 1c-dev also needs HOME/XDG_*/DISPLAY.
+    Hidden env values cannot be compared, so missing keys still force a replace.
+    """
+    if not isinstance(entry, dict):
+        return False
+    if "enabled" in wanted and bool(entry.get("enabled", True)) != bool(wanted["enabled"]):
+        return False
+    for field in ("transport", "command", "url", "description"):
+        if field in wanted and entry.get(field) != wanted[field]:
+            return False
+    if "args" in wanted and list(entry.get("args") or []) != list(wanted.get("args") or []):
+        return False
+    wanted_env = wanted.get("env")
+    if isinstance(wanted_env, dict):
+        cur_env = entry.get("env")
+        if not isinstance(cur_env, dict):
+            return False
+        for env_key, wanted_val in wanted_env.items():
+            if env_key not in cur_env:
+                return False
+            cur_val = cur_env.get(env_key)
+            if _mcp_env_hidden(cur_val):
+                continue
+            if cur_val != wanted_val:
+                return False
+    return True
+
+
+def upsert_mcp(key: str, body: dict[str, Any]) -> None:
     code, settings = api("GET", "/api/settings")
     if code != 200 or not isinstance(settings, dict):
         log(f"ERROR: GET settings before MCP '{key}' HTTP {code}")
         return
-    if mcp_ok(settings, key, marker):
+    if mcp_matches(mcp_entry(settings, key), body):
         log(f"MCP '{key}' already ok — skip")
         return
 
@@ -650,7 +681,7 @@ def seed_mcp() -> None:
     # OpenHands may spawn stdio MCP with a stripped env (no DISPLAY / XDG inherited).
     # Designer /CheckModules needs DISPLAY even in batch (see ADR-030).
     # XDG_* must match docker-wrapper (/var/1c-agent/…) or test/tools miss user cache (1CT110).
-    # Marker includes XDG so older seeds without cache env are replaced on bootstrap.
+    # upsert compares command/env keys, not a description substring.
     display = os.environ.get("DISPLAY", ":99")
     xdg_cache = os.environ.get("XDG_CACHE_HOME", "/var/1c-agent/cache")
     xdg_data = os.environ.get("XDG_DATA_HOME", "/var/1c-agent/share")
@@ -676,8 +707,6 @@ def seed_mcp() -> None:
             ),
             "enabled": True,
         },
-        # Marker: force refresh when cwd contract changes.
-        "cwd /workspace/<slug> = git checkout",
     )
 
     mapping = {
@@ -689,7 +718,6 @@ def seed_mcp() -> None:
                 "description": "BSL LS (sibling compose service bsl-ls)",
                 "enabled": True,
             },
-            BSL_LS_URL,
         ),
         "bsl-language-server": (
             "bsl-language-server",
@@ -699,7 +727,6 @@ def seed_mcp() -> None:
                 "description": "BSL LS (sibling compose service bsl-ls)",
                 "enabled": True,
             },
-            BSL_LS_URL,
         ),
         "v8std": (
             "v8std",
@@ -709,7 +736,6 @@ def seed_mcp() -> None:
                 "description": "v8std MCP (sibling compose)",
                 "enabled": True,
             },
-            V8STD_URL,
         ),
         "bsl-search": (
             "bsl-search",
@@ -719,7 +745,6 @@ def seed_mcp() -> None:
                 "description": "bsl-search MCP (sibling compose, profile mcp-search)",
                 "enabled": True,
             },
-            BSL_SEARCH_URL,
         ),
         "atlassian": (
             "mcp-atlassian",
@@ -729,7 +754,6 @@ def seed_mcp() -> None:
                 "description": "Jira/Confluence MCP (sibling compose mcp-atlassian)",
                 "enabled": True,
             },
-            ATLASSIAN_URL,
         ),
         "mcp-atlassian": (
             "mcp-atlassian",
@@ -739,7 +763,6 @@ def seed_mcp() -> None:
                 "description": "Jira/Confluence MCP (sibling compose mcp-atlassian)",
                 "enabled": True,
             },
-            ATLASSIAN_URL,
         ),
     }
 
@@ -750,8 +773,8 @@ def seed_mcp() -> None:
         if name not in mapping:
             log(f"WARN: unknown MCP_HTTP_SERVERS entry '{name}' — skip")
             continue
-        key, body, marker = mapping[name]
-        upsert_mcp(key, body, marker)
+        key, body = mapping[name]
+        upsert_mcp(key, body)
 
     log(f"OK: seeded MCP (stdio 1c-dev + HTTP: {MCP_HTTP_SERVERS})")
     log("NOTE: conversation needs compose network (docker-wrapper); use a NEW chat")
